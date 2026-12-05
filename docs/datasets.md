@@ -1,0 +1,60 @@
+# Datasets
+
+External data used by this project, where it goes, how big it is, and whether it is
+approved for download. Download approvals are recorded in `docs/decisions.md` (D26).
+
+## Storage layout
+
+Raw and downloaded inputs live on NFS under the publish directory, read-only to the
+pipeline once downloaded. The pipeline is launched from the BeeGFS project directory, with
+`work/` and all caches there. Both locations are parameters in the cluster params file;
+scripts never hardcode them.
+
+For this project:
+
+| Role | Path (cluster) | Storage |
+| --- | --- | --- |
+| Project directory (launch, `work/`, `.singularity/`, `logs/`) | `/home/bradlem9/bradlem9/rbp_grn` | BeeGFS |
+| Publish directory (final outputs) | `/home/bradlem9/isilon/src/rbp_grn` | NFS |
+| Raw and downloaded inputs | `<publish>/data/` | NFS |
+| Study RNA-seq | `<publish>/data/rna-seq/` | NFS |
+
+Planned layout under `<publish>/data/`:
+
+```
+data/
+├── reference/      GRCh38 genome, GENCODE GTF and transcripts, phyloP
+├── encode/         manifests, transcript quantifications, eCLIP peaks, RBNS tables
+├── motifs/         RNAcompete (MEME database) and RBNS-derived PWMs
+├── literature/     Van Nostrand et al. 2020 Supplementary Data 1 (added by hand)
+└── rna-seq/        study FASTQs (added by hand; read-only)
+```
+
+## Inventory
+
+Sizes marked *estimate* could not be checked from the development session (the hosts are
+not reachable there). The ENCODE manifest step reports exact totals from ENCODE's
+`file_size` metadata before anything is downloaded.
+
+| Dataset | Source | Build / release | Size | Status |
+| --- | --- | --- | --- | --- |
+| ENCODE RBP knockdown transcript quantifications (shRNA and CRISPR, K562 and HepG2, with matched controls) | ENCODE portal | GRCh38, GENCODE release per D2 | ~20 GB, *estimate* (≈1,200 files × ~15 MB) | approved 2026-12-05 |
+| ENCODE knockdown and control BAMs (route B, rMATS) | ENCODE portal | GRCh38 | several TB, *estimate* | **not approved** |
+| GRCh38 primary-assembly genome FASTA | GENCODE (EBI FTP) | GRCh38 | ~0.9 GB compressed, ~3 GB unpacked, *estimate* | approved 2026-12-05 |
+| GENCODE comprehensive annotation GTF | GENCODE (EBI FTP) | release per D2 | < 0.1 GB compressed, *estimate* | approved 2026-12-05 |
+| GENCODE transcript FASTA | GENCODE (EBI FTP) | release per D2 | < 0.1 GB compressed, *estimate* | approved 2026-12-05 |
+| phyloP 100-way conservation bigWig | UCSC (`hg38.phyloP100way.bw`) | hg38 (= GRCh38 coordinates, `chr` contig names) | ~10 GB, *estimate* | approved 2026-12-05 |
+| ENCODE eCLIP peak BEDs | ENCODE portal | GRCh38 | < 1 GB, *estimate* | small; no approval needed |
+| ENCODE RBNS k-mer enrichment tables | ENCODE portal | build-independent | < 0.1 GB, *estimate* | small; no approval needed |
+| RNAcompete PWMs (`Ray2013_rbp_Homo_sapiens.meme`) | MEME Suite motif database tarball | build-independent | < 0.1 GB, *estimate* | small; no approval needed |
+| GO splicing-regulator annotations | QuickGO REST API | — | < 1 MB | small; no approval needed |
+| Van Nostrand et al. 2020, Supplementary Data 1 | Nature article page (open access) | — | < 1 MB | downloaded by hand |
+| Study RNA-seq | user's own data | — | — | placed by hand in `data/rna-seq/` |
+
+## Build and contig-name checks
+
+All coordinate-bearing inputs are GRCh38. Contig names differ by source: GENCODE uses
+`chr1 … chrM`, which matches UCSC's hg38 names for primary chromosomes; ENCODE files use
+`chr` names. Every join or intersect between these inputs must check that contig names agree
+(including the mitochondrial contig) and fail on zero or near-zero overlap. These checks are
+part of the library-hardening work and are not yet in the code.
