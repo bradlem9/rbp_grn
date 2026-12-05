@@ -1,0 +1,29 @@
+[project]
+name = "edgeprior"
+version = "0.1.0"
+description = "Standalone RBP -> splicing-event edge-prior model trained on ENCODE knockdowns"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.1",
+    "scipy>=1.11",
+    "scikit-learn>=1.3",
+    "joblib>=1.3",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+full = ["lightgbm>=4.1", "shap>=0.44", "pyarrow>=14"]
+test = ["pytest>=7"]
+
+[project.scripts]
+edgeprior = "edgeprior.cli:main"
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+# Only the library is installed; data_procurement/, scripts/ and tests/ are run in place.
+[tool.setuptools.packages.find]
+include = ["edgeprior", "edgeprior.*"]

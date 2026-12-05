@@ -1,2 +1,165 @@
-# rbp_grn
-RBP-aware isoform GRN: edge-prior model and pipeline (Master thesis)
+# edgeprior — standalone RBP edge-prior model
+
+Standalone implementation of **Component 3** of the *RBP-Aware Isoform GRN* thesis plan: a
+supervised model trained on ENCODE RBP knockdown outcomes that returns a calibrated
+**P(RBP functionally regulates splicing event)**. It also covers the two hand-offs the prior
+exists for: mapping event priors onto isoforms to define **signed RBP regulons**, and scoring
+**regulon activity** per sample or metacell (Component 7, idea 8). It does not depend on the
+AlterNet fork; its outputs are plain TSVs that the RBP layer (Component 1) can consume.
+
+## Install and sanity check
+
+```bash
+conda env create -f environment.yml      # from the repository root
+conda activate edgeprior
+python -m pytest tests -q
+edgeprior demo --out demo_out
+```
+
+Without conda: `pip install -e ".[full,test]"`. For the data-procurement tools (Salmon,
+SUPPA2, pyfaidx, ...) use `data_procurement/environment.yml` instead, which includes
+everything above.
+
+The demo builds a synthetic dataset with a planted, position-dependent RNA map, then runs every
+stage. On it the prior beats the PWM-only and random baselines under held-out-RBP CV, and
+regulon activity tracks the hidden true activity (Spearman ≈ 0.86 for training RBPs, ≈ 0.58
+for held-out RBPs, ≈ 0.29 for RBPs with no knockdown at all). These numbers only show the
+code is wired correctly; they say nothing about real data.
+
+## Getting real data
+
+See `data_procurement/README.md`: scripts that pull ENCODE knockdowns, eCLIP and RBNS,
+GENCODE, RNAcompete PWMs and GO-based regulator lists, and build every input table below.
+
+## Workflow
+
+```bash
+python -m edgeprior labels    --experiments experiments.tsv --out labels.tsv
+python -m edgeprior featurize --events events.tsv --regions regions.tsv \
+    --meme rbns.meme rnacompete.meme --rbps splicing_rbps.txt \
+    --external deepripe=deepripe_long.tsv eclip=eclip_overlap.tsv --n-jobs 8 --out features/
+python -m edgeprior evaluate  --features features/ --labels labels.tsv \
+    --scheme rbp rbp_gene chrom cell_line --baseline ext__deepripe__... --out eval/
+python -m edgeprior train     --features features/ --labels labels.tsv --out model/
+python -m edgeprior predict   --model model/ --features features/ --labels labels.tsv \
+    --binding-col ext__eclip__overlap --out priors.tsv
+python -m edgeprior regulons  --priors priors.tsv --isoform-map isoform_events.tsv \
+    --grn-edges grnboost_rbp_usage.tsv --usage usage.tsv --iso-expr iso_tpm.tsv --out regulons/
+```
+
+All thresholds live in `edgeprior/config.py` and can be overridden with `--config config.json`
+(same nested structure as `Config.to_json`).
+
+## Inputs
+
+| File | Columns | Notes |
+| --- | --- | --- |
+| `events.tsv` | event_id, gene_id, chrom, strand, event_type, [numeric…] | Component 2 events (SUPPA2 ids). Extra numeric columns (MaxEntScan, phyloP) become `ev__` features. AF events are excluded by default. |
+| `regions.tsv` | event_id, channel, sequence | One row per position channel, e.g. up_intron / alt_exon / down_intron. **Transcript orientation**; intronic flanks from the genome FASTA. |
+| motifs | MEME file(s), or CISBP-RNA dir + RBP_Information table | RBP name from `--motif-map`, the MEME alt name, or the motif id prefix. Multiple motifs per RBP are max-pooled. |
+| `experiments.tsv` | experiment_id, rbp, cell_line, method, kd_efficiency, format, path, [kd_is_sample1 / kd_is_cond2] | `format` = rmats_se, suppa or generic (event_id, dpsi, fdr, testable). |
+| external (optional) | event_id, [rbp], [channel], value columns | DeepRiPe/RBPNet scores, eCLIP overlap, autoencoder or RNA-LM embeddings. |
+| `isoform_events.tsv` | event_id, isoform_id, gene_id, sign | sign = +1 if the isoform carries the inclusion form. |
+| usage / iso TPM | samples × isoforms | For regulon activity only (bulk samples or metacells). |
+
+## What each stage does
+
+**Labels.** dPSI is stored as knockdown minus control. Positive: |dPSI| ≥ 0.1 and FDR < 0.05.
+Negative: testable in both conditions and |dPSI| < 0.05. Everything else, including untestable
+events and the 0.05–0.1 grey zone, is unlabeled and never used as a negative. Experiments below
+`min_kd_efficiency` are dropped. Replicate experiments collapse per (RBP, event, cell line) with
+"any positive wins", because knockdown labels are dominated by false negatives.
+
+**Features.** For each (RBP, event) and each region channel: best relative PWM score, soft
+occupancy (log-sum-exp of window scores), occupancy z-score against dinucleotide-shuffled copies
+of the *same* region (removes composition and length effects), hit count and hit density. Plus
+RBP-agnostic region properties, motif-profile RBP descriptors (the hook for transfer to RBPs
+without knockdowns) and any external feature tables.
+
+**Model.** Gradient-boosted trees (LightGBM if installed, otherwise scikit-learn
+HistGradientBoosting; both handle missing features natively), class-balanced, then isotonic or
+Platt calibration on a slice of **unseen genes**. A second model trained on positives only
+predicts P(RBP promotes inclusion), which supplies regulon signs where no knockdown exists.
+`EdgePriorModel.explain()` returns TreeSHAP values so you can see which channel/feature drives
+each prior.
+
+**Evaluation.** Split schemes `rbp`, `gene`, `chrom`, `rbp_gene` (both held out at once, the
+strictest) and `cell_line` (K562 ↔ HepG2). Reports AUPRC, AUROC, precision at recall 0.1/0.25/0.5,
+Brier and ECE per fold and pooled, with PWM-only, random and any `--baseline` column scored on
+identical rows. Use `--drop ext__ rbp__` etc. for ablations.
+
+**Held-out RBPs.** `train` removes `heldout_rbps` (or a random 20%) entirely and records them.
+`predict` flags them and writes `priors.heldout.json`, the only non-circular network-level check.
+
+**Regulons and activity.** Edge sign = RBP direction × isoform sign, so +1 means usage rises with
+RBP activity. Direction comes from the observed knockdown for training RBPs and from the direction
+model otherwise (never from labels for held-out RBPs). Activity is the weighted mean z(logit usage)
+of positive members minus negative members, tested against random isoform sets matched on
+expression decile and isoforms-per-gene. `annotate_with_coexpression` produces the
+Supported / Data-only / Prior-only categories and a rank-based combined score from GRNBoost2
+importances.
+
+## Figures
+
+```bash
+python -m edgeprior plot-eval --eval-dir full=results/eval no_eclip=results/eval_no_eclip \
+    --model results/model --features data/features --labels data/labels.tsv \
+    --heldout-json results/priors.heldout.json --format png pdf --out figures/eval
+python -m edgeprior plot-regulons --regulon-dir results/regulons \
+    --metadata samples.tsv --group-col condition --rbp-expr data/study/rbp_expr.tsv \
+    --usage data/study/usage.tsv [--embedding umap.tsv] [--detail-rbps PTBP1 RBFOX2] \
+    --format png pdf --out figures/regulons
+```
+
+(`scripts/plot_evaluation.py` and `scripts/plot_regulons.py` are equivalent wrappers.)
+Each command writes the figures, the statistics tables behind them, and an `index.html`
+gallery with a caption per figure. Every input except the first directory is optional;
+figures whose inputs are missing are skipped.
+
+**Evaluation** (`plot-eval`):
+- **Per-fold metrics:** AUPRC, AUROC and precision at 25% recall for each fold, model against baselines.
+- **Curves:** pooled out-of-fold precision-recall (step-interpolated, so ties are shown honestly) and ROC.
+- **Calibration:** reliability diagram with quantile bins and 95% confidence intervals, ECE, and score histograms.
+- **Per RBP:** AUPRC and lift over base rate, also written as `*_per_rbp_auprc.tsv`.
+- **Split schemes and ablations:** pass several `name=dir` runs to compare them side by side.
+- **Feature importance:** per feature and summed per region channel.
+- **Held-out RBPs:** performance on RBPs never trained on.
+- **RNA-map check:** mean own-motif occupancy z per region for knockdown events where the RBP promotes inclusion, promotes skipping, or has no effect, plus a per-RBP heatmap. Needs `--features` and `--labels`.
+
+**Regulons** (`plot-regulons`):
+- **Structure:** regulon size and sign balance, isoform-prior distributions by RBP group, and Supported / Data-only / Prior-only edge counts (when `edges_annotated.tsv` exists).
+- **Activity heatmap:** samples ordered by group, or clustered when there are no groups.
+- **Per-sample significance:** share of samples with BH-corrected q below 0.05.
+- **Co-activity:** regulon-by-regulon correlation.
+- **Group comparison** (`--group-col`): Mann-Whitney with Cohen's d for two groups, Kruskal-Wallis otherwise. Includes a volcano plot and box plots of the top RBPs; table in `group_differences.tsv`.
+- **Activity vs own mRNA:** correlation per RBP (`--rbp-expr`).
+- **Embedding:** activity painted on a supplied embedding, or on PCA of usage if none is given.
+- **Member detail:** usage heatmaps of member isoforms with samples ordered by activity, for checking that a score isn't driven by a few isoforms. Needs `--usage`.
+
+With pseudobulk data, define groups as donor × condition so the group tests don't treat cells as independent replicates.
+
+## Outputs
+
+`priors.tsv`: rbp, event_id, gene_id, event_type, prior, p_promotes_inclusion, direct_binding,
+has_training_data, heldout_rbp, observed_label, observed_dpsi.
+`regulons/isoform_priors.tsv`, `regulons.tsv`, `edges_annotated.tsv`, `activity_{activity,z,p,summary}.tsv`.
+`eval/cv_<scheme>_{folds,summary,oof,calibration}.tsv`. `model/training_summary.json` with
+held-out RBPs, per-RBP label counts and top features.
+
+## Things to know before using it on real data
+
+- **Priors for training RBPs are in-sample** on their own training events, so they are optimistic.
+  Use the out-of-fold predictions from `evaluate` whenever you report performance for those RBPs.
+- **Calibration reflects the ENCODE base rate** in K562/HepG2. In another tissue the true rate
+  differs, so treat the probabilities as well-ranked and approximately scaled, not exact
+  (planning caveat 9).
+- **rMATS support is SE only** (converted to SUPPA2-style ids so it joins the event table). For other
+  rMATS event types, convert to the generic format. For SUPPA2, confirm the dPSI sign on one known
+  event and set `kd_is_cond2`.
+- **Direct-binding flag** is PWM occupancy z ≥ 2 in any channel, or any `--binding-col` > 0. If
+  eCLIP is used as a feature, don't also derive evaluation labels from eCLIP.
+- **Memory**: the sequence table is events × RBPs × channels × 5 floats. Restrict to
+  sequence-specific splicing RBPs with `--rbps`, as Component 1 recommends.
+- Not implemented yet: the (RBP embedding, region embedding) transfer model (model 2 in the plan,
+  "build only if the baseline works") and prior-informed GRNBoost2 feature sampling. Learned region
+  embeddings plug in today as external feature tables.

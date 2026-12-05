@@ -1,0 +1,39 @@
+# edgeprior + the tools used by data_procurement/ (ENCODE downloads, SUPPA2, Salmon,
+# event-table construction, phyloP). Superset of ../environment.yml.
+#
+#   conda env create -f data_procurement/environment.yml
+#   conda activate edgeprior-data
+#   bash data_procurement/00_install_suppa.sh tools/SUPPA   # SUPPA2 is not on conda/PyPI in usable form
+#
+# rMATS (route B only) is in environment-rmats.yml: its bioconda build pins its own
+# Python/GSL versions and is easier to keep in a separate environment.
+name: edgeprior-data
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - python=3.12
+  # edgeprior
+  - numpy>=1.26
+  - pandas>=2.1
+  - scipy>=1.11
+  - scikit-learn>=1.3
+  - joblib>=1.3
+  - matplotlib-base>=3.8
+  - lightgbm>=4.1
+  - shap>=0.44
+  - pyarrow>=14
+  - pytest>=7
+  # data procurement
+  - requests                  # ENCODE REST API, QuickGO, MEME motif database
+  - statsmodels               # SUPPA2 dependency
+  - pyfaidx                   # genome sequence extraction (04)
+  - pybigwig                  # optional: phyloP conservation features (04)
+  - salmon>=1.10              # study-data quantification (08)
+  - samtools
+  - pip
+  - pip:
+      - -e ..                 # edgeprior itself, relative to this file
+# Optional MaxEntScan splice-site scores for 04_build_event_tables.py:
+#   pip install maxentpy        (skipped automatically if absent)
