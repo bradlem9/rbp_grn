@@ -10,7 +10,7 @@ G=https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_${V}
 for f in gencode.v${V}.annotation.gtf.gz gencode.v${V}.transcripts.fa.gz GRCh38.primary_assembly.genome.fa.gz; do
   [ -s "$f" ] || wget -c "$G/$f"
 done
-[ -s gencode.v${V}.annotation.gtf ] || gunzip -k gencode.v${V}.annotation.gtf.gz
+[ -s "gencode.v${V}.annotation.gtf" ] || gunzip -k "gencode.v${V}.annotation.gtf.gz"
 # pyfaidx needs an uncompressed (or bgzipped) FASTA
 [ -s GRCh38.primary_assembly.genome.fa ] || gunzip -k GRCh38.primary_assembly.genome.fa.gz
 if [[ "${2:-}" == "--phylop" ]]; then   # ~9-10 GB

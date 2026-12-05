@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from edgeprior.config import Config, FeatureConfig, ModelConfig
+from edgeprior.config import Config, ModelConfig
 from edgeprior.labels import load_rmats_se, load_suppa_dpsi, assign_labels
 from edgeprior.motifs import Motif, MotifBank, load_cisbp_dir, load_meme, write_meme
 from edgeprior.sequence import dinuc_counts, dinuc_shuffle, encode
