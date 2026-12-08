@@ -9,6 +9,7 @@ import numpy as np
 import pandas as pd
 from sklearn.metrics import precision_recall_curve, roc_curve
 
+from ..runlog import write_tsv
 from .common import (DIVERGING, Gallery, channel_sort_key, color_for, label_every, plt,
                      pretty)
 from ..evaluate import classification_metrics, expected_calibration_error
@@ -382,13 +383,13 @@ def make_eval_figures(eval_dirs: dict, out, model_dir=None, features_dir=None,
                      "(in ENCODE cell lines; the base rate may differ in the study tissue).")
             t = per_rbp_table(oof)
             if len(t):
-                t.to_csv(Path(out) / f"{scheme}_per_rbp_auprc.tsv", sep="\t", index=False)
+                write_tsv(t, Path(out) / f"{scheme}_per_rbp_auprc.tsv", index=False)
                 gal.save(fig_per_rbp(t, scheme), f"{scheme}_per_rbp", f"Per-RBP performance, {nm}",
                          "AUPRC per RBP (bars) with the PWM baseline and base rate as ticks; "
                          "right: lift over base rate with number of positives. RBPs near lift 1 "
                          "get little from the prior.")
     fig, tab = fig_scheme_comparison(evals)
-    tab.to_csv(Path(out) / "scheme_comparison.tsv", sep="\t", index=False)
+    write_tsv(tab, Path(out) / "scheme_comparison.tsv", index=False)
     gal.save(fig, "scheme_comparison", "Split schemes" + (" and ablations" if len(evals) > 1 else ""),
              "Mean ± SD AUPRC over folds. Held-out-RBP and RBP×gene splits are the honest "
              "estimates for RBPs without knockdowns; cross-cell-line tests context transfer.")
@@ -414,8 +415,8 @@ def make_eval_figures(eval_dirs: dict, out, model_dir=None, features_dir=None,
             lab = lab.sample(max_rna_map_rows, random_state=0)
         X, y, meta = training_table(store, lab, verbose=False)
         summ, per = rna_map_table(X, y, meta["dpsi"].to_numpy(), meta["rbp"].to_numpy())
-        summ.to_csv(Path(out) / "rna_map_summary.tsv", sep="\t", index=False)
-        per.to_csv(Path(out) / "rna_map_per_rbp.tsv", sep="\t", index=False)
+        write_tsv(summ, Path(out) / "rna_map_summary.tsv", index=False)
+        write_tsv(per, Path(out) / "rna_map_per_rbp.tsv", index=False)
         gal.save(fig_rna_map(summ), "rna_map", "RNA map from knockdown labels",
                  "Mean shuffle-normalised occupancy of the RBP's own motif in each region, for "
                  "pairs where knockdown lowered inclusion (RBP promotes inclusion), raised it "

@@ -9,6 +9,7 @@ from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.spatial.distance import pdist
 from scipy.stats import kruskal, mannwhitneyu, spearmanr
 
+from ..runlog import write_tsv
 from .common import (DIVERGING, GROUP_COLORS, SIGN_COLORS, Gallery, bh, label_every, plt)
 from ..regulon import _standardise_usage
 
@@ -417,7 +418,7 @@ def make_regulon_figures(regulon_dir, out, metadata=None, group_col=None, sample
              "Activity z-score of each regulon against expression-matched random isoform sets, "
              "per sample or metacell.")
     f, q = fig_significance(p)
-    q.to_csv(Path(out) / "activity_q.tsv", sep="\t")
+    write_tsv(q, Path(out) / "activity_q.tsv", index=True)
     gal.save(f, "activity_significance", "Per-sample significance",
              "Share of samples in which each regulon's activity departs from its null after BH "
              "correction across all sample × RBP tests.")
@@ -429,7 +430,7 @@ def make_regulon_figures(regulon_dir, out, metadata=None, group_col=None, sample
     if groups is not None and groups.nunique() >= 2:
         stats = group_stats(act, groups)
         if len(stats):
-            stats.to_csv(Path(out) / "group_differences.tsv", sep="\t", index=False)
+            write_tsv(stats, Path(out) / "group_differences.tsv", index=False)
             gal.save(fig_volcano(stats), "group_volcano", f"Differential activity by {group_col}",
                      "Per-RBP test of activity between groups (Mann-Whitney for two groups, "
                      "Kruskal-Wallis otherwise), BH-corrected. With pseudobulk, groups should be "
@@ -443,7 +444,7 @@ def make_regulon_figures(regulon_dir, out, metadata=None, group_col=None, sample
         expr.index = expr.index.astype(str)
         f, t = fig_activity_vs_expression(act, expr)
         if f:
-            t.to_csv(Path(out) / "activity_vs_expression.tsv", sep="\t", index=False)
+            write_tsv(t, Path(out) / "activity_vs_expression.tsv", index=False)
             gal.save(f, "activity_vs_expression", "Activity vs RBP mRNA",
                      "Correlation between each regulon's activity and the RBP's own mRNA level "
                      "(blue: q < 0.05). Activity is most informative where these disagree.")
