@@ -53,6 +53,37 @@ on, check that the settings match your site:
 - **Mail user:** job scripts send end-of-job mail to the project owner's address
   (`--mail-user`). Replace it with yours or remove it.
 
+## One-off setup steps
+
+Steps that run once per project are pixi tasks driven by `conf/params.cluster.yaml`, which
+holds every cluster path (project directory on BeeGFS, publish and data directories on NFS)
+and the reference settings. Run them from the project directory on BeeGFS; the launcher
+(`scripts/onetime.py`) refuses to run anywhere else, from NFS, with a required parameter
+unset, or, for the two downloads, outside a Slurm job. Each step writes its log to
+`logs/<step>_<YYYYmmdd-HHMMSS>.log`; `--dry-run` prints the command without running it.
+
+In order:
+
+| # | Command | Where | What it produces |
+| --- | --- | --- | --- |
+| 1 | `mkdir -p logs` | login node | Slurm writes job logs here and does not create it |
+| 2 | `pixi run encode-metadata` | login node | ENCODE manifests, `annotation_report.txt`, `download_sizes.tsv` in `<data_dir>/encode/` |
+| 3 | edit `gencode_release` in `conf/params.cluster.yaml` | — | the dominant release in `annotation_report.txt` (for V29, write `29`); commit it |
+| 4 | `sbatch slurm/download-reference.sbatch` | Slurm | genome, GTF, transcripts, phyloP in `<data_dir>/reference/` |
+| 5 | `sbatch slurm/download-encode-quant.sbatch` | Slurm | quantifications in `<data_dir>/encode/quantifications/` |
+| 6 | `pixi run motifs` | login node | RNAcompete and RBNS PWMs in `<data_dir>/motifs/` |
+| 7 | `pixi run rbp-lists` | login node | GO-based regulator lists in `<data_dir>/rbp_lists/` |
+| 8 | download Supplementary Data 1 by hand and set `vannostrand_sd1` | — | see `data_procurement/README.md` |
+| 9 | `pixi run vn-regulators` | login node | `splicing_rbps_final.txt` in `<data_dir>/rbp_lists/` |
+
+Steps 4 and 5 can run at the same time. Check `<data_dir>/encode/download_sizes.tsv` before
+step 5 against the approved sizes in `docs/datasets.md`. Extra arguments after a task name go
+to the underlying script (for example `pixi run motifs --min-enrichment 2`).
+
+Steps that repeat per knockdown or per sample (SUPPA2, event tables, features, training,
+regulons) will run in the Nextflow pipeline. Until it exists, the scripts in
+`data_procurement/` can be run directly as described there, inside a Slurm job.
+
 ## Getting real data
 
 See `data_procurement/README.md`: scripts that pull ENCODE knockdowns, eCLIP and RBNS,

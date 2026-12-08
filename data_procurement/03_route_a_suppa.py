@@ -20,6 +20,8 @@ dropping that knockdown.
 
 Usage:
   python 03_route_a_suppa.py --gtf <GENCODE GTF> --annotation V29 --threads 8
+  python 03_route_a_suppa.py --download-only --annotation V29 --tq-dir <dir>
+      (fetch the quantifications only, e.g. as a separate Slurm job; no GTF needed)
 SUPPA2 comes from bioconda in the pixi environment (suppa.py on PATH).
 (-gc is not used: edgeprior applies BH across events itself; docs/decisions.md D11.)
 """
@@ -110,7 +112,7 @@ def generate_events(gtf: str, out: Path) -> Path:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--gtf", required=True)
+    ap.add_argument("--gtf", help="GENCODE GTF (required unless --download-only)")
     ap.add_argument("--annotation", default="V29", help="ENCODE genome_annotation to use")
     ap.add_argument("--encode-dir", default="data/encode")
     ap.add_argument("--out", default="data/suppa")
@@ -121,20 +123,30 @@ def main():
                     help="keep only targets annotated 'RNA binding protein' by ENCODE")
     ap.add_argument("--limit", type=int, help="process only N experiments (smoke test)")
     ap.add_argument("--suppa", help='SUPPA command, if not suppa.py on PATH')
+    ap.add_argument("--tq-dir", help="where ENCODE quantification TSVs are downloaded "
+                    "(default <out>/tq)")
+    ap.add_argument("--download-only", action="store_true",
+                    help="download the quantifications, then stop")
     ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
+    if not a.download_only and not a.gtf:
+        ap.error("--gtf is required unless --download-only")
     global SUPPA
     if a.suppa:
         SUPPA = shlex.split(a.suppa)
     enc = Path(a.encode_dir)
-    with run_log("03_route_a_suppa", a, log_dir=a.log_dir,
+    step = "03_route_a_download" if a.download_only else "03_route_a_suppa"
+    with run_log(step, a, log_dir=a.log_dir,
                  inputs=[a.gtf, enc / "kd_experiments.tsv", enc / "kd_files.tsv"]):
         build(a, enc, Path(a.out).resolve())
 
 
 def build(a, enc: Path, out: Path):
-    for d in ("tq", "tpm", "psi", "dpsi"):
-        (out / d).mkdir(parents=True, exist_ok=True)
+    tq_dir = Path(a.tq_dir).resolve() if a.tq_dir else out / "tq"
+    tq_dir.mkdir(parents=True, exist_ok=True)
+    if not a.download_only:
+        for d in ("tpm", "psi", "dpsi"):
+            (out / d).mkdir(parents=True, exist_ok=True)
 
     kd = pd.read_csv(enc / "kd_experiments.tsv", sep="\t").fillna({"controls": ""})
     n0 = len(kd)
@@ -168,10 +180,13 @@ def build(a, enc: Path, out: Path):
     print(f"downloading {len(todo)} transcript-quantification files ({sz:.2f} GB per "
           f"ENCODE metadata; already-complete files with matching md5 are skipped)")
     with ThreadPoolExecutor(8) as pool:
-        futs = [pool.submit(download, r.href, out / "tq" / f"{r.accession}.tsv", r.md5sum)
+        futs = [pool.submit(download, r.href, tq_dir / f"{r.accession}.tsv", r.md5sum)
                 for r in todo.itertuples()]
         for f in as_completed(futs):
             f.result()
+    if a.download_only:
+        print(f"download-only: {len(todo)} quantification files complete in {tq_dir}")
+        return
 
     def load_exp(acc):
         g = by_exp.get(acc)
@@ -179,7 +194,7 @@ def build(a, enc: Path, out: Path):
             return None
         cols, gene = {}, None
         for r in g.itertuples():
-            t = pd.read_csv(out / "tq" / f"{r.accession}.tsv", sep="\t", index_col=0)
+            t = pd.read_csv(tq_dir / f"{r.accession}.tsv", sep="\t", index_col=0)
             cols[f"{acc}_rep{r.bio_reps}"] = t["TPM"]
             gene = t["gene_id"]
         return pd.DataFrame(cols), gene

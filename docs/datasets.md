@@ -10,7 +10,7 @@ pipeline once downloaded. The pipeline is launched from the BeeGFS project direc
 `work/` and all caches there. Both locations are parameters in the cluster params file;
 scripts never hardcode them.
 
-For this project:
+For this project (set in `conf/params.cluster.yaml`):
 
 | Role | Path (cluster) | Storage |
 | --- | --- | --- |
@@ -24,8 +24,10 @@ Planned layout under `<publish>/data/`:
 ```
 data/
 ├── reference/      GRCh38 genome, GENCODE GTF and transcripts, phyloP
-├── encode/         manifests, transcript quantifications, eCLIP peaks, RBNS tables
+├── encode/         manifests, annotation report, download sizes, eCLIP peaks, RBNS tables
+│   └── quantifications/   knockdown and control transcript quantifications
 ├── motifs/         RNAcompete (MEME database) and RBNS-derived PWMs
+├── rbp_lists/      GO-based and final splicing-regulator lists
 ├── literature/     Van Nostrand et al. 2020 Supplementary Data 1 (added by hand)
 └── rna-seq/        study FASTQs (added by hand; read-only)
 ```
