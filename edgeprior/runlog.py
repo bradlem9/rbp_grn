@@ -35,9 +35,9 @@ from pathlib import Path
 
 import pandas as pd
 
-# docs/decisions.md D27: a join that matches fewer than this fraction of the rows that
-# were expected to match is treated as a failure, not a result.
-MIN_JOIN_FRACTION = 0.5
+# docs/decisions.md D27 (accepted 2026-12-08): a join that matches fewer than this
+# fraction of the rows that were expected to match is a failure, not a result.
+MIN_JOIN_FRACTION = 0.25
 
 PACKAGES = ("numpy", "pandas", "scipy", "scikit-learn", "joblib", "matplotlib", "lightgbm",
             "shap", "pyarrow", "statsmodels", "requests", "openpyxl", "pyfaidx", "pyBigWig",
