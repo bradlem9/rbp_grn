@@ -2,8 +2,9 @@
 
 The fake curl serves small synthetic files. A per-URL plan of exit codes makes chosen
 attempts fail part-way, so the tests check that a dropped connection is resumed from
-the .part file, that exit 33 restarts the file, and that the script gives up after
---attempts failures without leaving a final-named file behind.
+the .part file, that exit 33 restarts the file, that attempts which add bytes do not
+count towards --attempts, and that the script gives up after --attempts attempts in a
+row without progress, leaving no final-named file behind.
 """
 import gzip
 import json
@@ -37,8 +38,8 @@ start = os.path.getsize(out) if (resume and os.path.exists(out)) else 0
 calls.append({"start": start, "rc": rc})
 with open(state, "w") as fh:
     json.dump(st, fh)
-if rc == 33:
-    sys.exit(33)                         # server refuses the range; writes nothing
+if rc in (7, 33):
+    sys.exit(rc)                         # no connection / range refused: writes nothing
 end = len(body) if rc == 0 else start + max(1, (len(body) - start) // 2)
 with open(out, "ab" if start else "wb") as fh:
     fh.write(body[start:end])
@@ -87,7 +88,7 @@ def test_dropped_connection_is_resumed(tmp_path):
     assert calls[0]["start"] == 0 and 0 < calls[1]["start"] < calls[2]["start"]
     assert (tmp_path / "ref" / gtf).read_bytes() == bodies[gtf]
     assert (tmp_path / "ref" / "gencode.v29.annotation.gtf").read_text() == GTF * 50
-    assert "attempt 1/5 failed (curl exit 56" in r.stdout
+    assert "attempt 1 failed (curl exit 56" in r.stdout
     assert "status: OK" in r.stdout
 
 
@@ -102,13 +103,24 @@ def test_exit_33_restarts_from_scratch(tmp_path):
     assert (tmp_path / "ref" / fa).read_bytes() == bodies[fa]
 
 
-def test_gives_up_after_attempts_and_leaves_no_final_file(tmp_path):
+def test_progress_resets_the_attempt_count(tmp_path):
+    # more drops than --attempts, but each adds bytes, as on the cluster (2026-12-08)
     gtf = "gencode.v29.annotation.gtf.gz"
-    env, state, _ = _setup(tmp_path, {_url(gtf): [56, 56, 56]})
+    env, state, bodies = _setup(tmp_path, {_url(gtf): [56, 7, 56, 56, 56]})
+    r = _run(tmp_path, env, "--attempts", "2")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(json.loads(state.read_text())["calls"][_url(gtf)]) == 6
+    assert "1/2 in a row without progress" in r.stdout          # the exit-7 attempt
+    assert (tmp_path / "ref" / gtf).read_bytes() == bodies[gtf]
+
+
+def test_gives_up_after_attempts_without_progress(tmp_path):
+    gtf = "gencode.v29.annotation.gtf.gz"
+    env, state, _ = _setup(tmp_path, {_url(gtf): [56, 7, 7, 7]})
     r = _run(tmp_path, env, "--attempts", "3")
-    assert r.returncode == 56
+    assert r.returncode == 7
     assert "giving up" in r.stderr + r.stdout and "status: FAILED" in r.stdout
-    assert len(json.loads(state.read_text())["calls"][_url(gtf)]) == 3
+    assert len(json.loads(state.read_text())["calls"][_url(gtf)]) == 4
     assert not (tmp_path / "ref" / gtf).exists()
     assert (tmp_path / "ref" / f"{gtf}.part").stat().st_size > 0   # kept for a rerun
 
