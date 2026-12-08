@@ -1,0 +1,32 @@
+# Cluster parameters for rbp_grn: the one place for cluster-specific paths and settings.
+# Read by scripts/onetime.py (one-off setup steps) and, from stage 5, by the Nextflow
+# pipeline (-params-file). Paths are as seen from the cluster.
+
+# --- storage (docs/datasets.md; docs/decisions.md D25)
+# BeeGFS: launch directory; holds logs/, .pixi/ and, later, Nextflow's work/ and caches.
+project_dir: /home/bradlem9/bradlem9/rbp_grn
+# NFS: final outputs. No file locking, so nothing is launched or cached here.
+publish_dir: /home/bradlem9/isilon/src/rbp_grn
+# NFS: raw and downloaded inputs (reference, ENCODE, motifs, literature, study RNA-seq).
+data_dir: /home/bradlem9/isilon/src/rbp_grn/data
+rnaseq_dir: /home/bradlem9/isilon/src/rbp_grn/data/rna-seq
+# Root of the NFS mount; the launcher refuses to run from anywhere under it.
+nfs_root: /home/bradlem9/isilon
+
+# --- reference (docs/decisions.md D1, D2)
+genome_build: GRCh38
+genome_source: GENCODE primary assembly
+# GENCODE release ENCODE used for its knockdown quantifications. Set it after
+# `pixi run encode-metadata`: the dominant genome_annotation in
+# <data_dir>/encode/annotation_report.txt (for V29, write 29).
+gencode_release: null
+# phyloP 100-way bigWig (~10 GB), approved 2026-12-05 (D26).
+download_phylop: true
+
+# --- ENCODE
+encode_cells: [K562, HepG2]
+
+# --- literature, downloaded by hand (docs/datasets.md)
+# Full path of Van Nostrand et al. 2020 Supplementary Data 1 (.xlsx), e.g.
+# /home/bradlem9/isilon/src/rbp_grn/data/literature/<file name>.xlsx
+vannostrand_sd1: null
