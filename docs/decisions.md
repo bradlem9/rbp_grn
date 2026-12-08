@@ -164,6 +164,19 @@ targets. The final combination rule is an open question in the planning document
 
 Heuristic filters to remove unstable usage ratios at low counts.
 
+## Data-integrity checks
+
+### D27. Near-zero overlap: a join that matches under 50% of the expected rows fails — awaiting sign-off
+
+The project rules treat zero or near-zero overlap after a join, intersect or merge as a
+failure. "Near-zero" needs a number; 50% is used (`edgeprior.runlog.MIN_JOIN_FRACTION`).
+It applies where nearly everything should match: knockdown events to the event table,
+event priors to isoforms, regulon members to the usage matrix, quantified transcripts to the
+annotation, and events to genome contigs. Joins that legitimately cover a subset (eCLIP
+exists for about 150 RBPs, DeepRiPe for its own RBP panel) are checked on the shared key
+instead (for example, event IDs), not on RBP coverage. A lower value tolerates more ID
+mismatch silently; a higher one may fail on real annotation differences.
+
 ## Infrastructure
 
 ### D24. Pipeline engine: Nextflow for repeated and heavy steps — accepted 2026-12-05
