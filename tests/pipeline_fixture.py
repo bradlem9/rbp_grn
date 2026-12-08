@@ -1,0 +1,107 @@
+#!/usr/bin/env python
+"""Write a tiny synthetic input set for the pipeline's cloud test runs.
+
+    python tests/pipeline_fixture.py <out_dir> [--strand reverse|forward]
+
+Creates, under <out_dir>:
+  data/reference/gencode.v99.transcripts.fa.gz   6 transcripts, GENCODE-style headers
+  data/reference/GRCh38.primary_assembly.genome.fa.gz  2 contigs containing them
+  data/reference/gencode.v99.annotation.gtf      transcript -> gene map
+  fastq/<run>_{1,2}.fastq.gz                     4 paired samples (2 case, 2 control)
+  data/rna-seq/samplesheet_test.csv              file:/// URLs, sizes and MD5s
+  params.yaml                                    -params-file for `-profile test`
+Reads are simulated from a dUTP-like protocol (read 1 antisense: Salmon type ISR) unless
+--strand forward. Synthetic data only; nothing here comes from a real sample.
+"""
+import argparse
+import gzip
+import hashlib
+import random
+import sys
+from pathlib import Path
+
+import yaml
+
+COMP = str.maketrans("ACGT", "TGCA")
+
+
+def rc(s):
+    return s.translate(COMP)[::-1]
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--strand", choices=["reverse", "forward"], default="reverse")
+    a = ap.parse_args(argv)
+    rng = random.Random(7)
+    out = a.out.resolve()
+    ref = out / "data" / "reference"
+    fq = out / "fastq"
+    rs = out / "data" / "rna-seq"
+    for d in (ref, fq, rs):
+        d.mkdir(parents=True, exist_ok=True)
+
+    def seq(n):
+        return "".join(rng.choice("ACGT") for _ in range(n))
+
+    tx = {}
+    for i in range(6):
+        name = (f"ENST0000000{i}.1|ENSG0000000{i // 2}.1|-|-|T{i}-201|G{i // 2}|1500|"
+                f"protein_coding|")
+        tx[name] = seq(1500)
+    with gzip.open(ref / "gencode.v99.transcripts.fa.gz", "wt") as fh:
+        for k, v in tx.items():
+            fh.write(f">{k}\n{v}\n")
+    with gzip.open(ref / "GRCh38.primary_assembly.genome.fa.gz", "wt") as fh:
+        fh.write(">chr1 1\n" + seq(4000) + "".join(tx.values()) + seq(4000) + "\n")
+        fh.write(">chrM M\n" + seq(2000) + "\n")
+    with open(ref / "gencode.v99.annotation.gtf", "w") as fh:
+        for i, k in enumerate(tx):
+            t, g = k.split("|")[:2]
+            fh.write(f'chr1\tHAVANA\ttranscript\t{4001 + 1500 * i}\t{4000 + 1500 * (i + 1)}\t.\t+'
+                     f'\t.\tgene_id "{g}"; transcript_id "{t}";\n')
+
+    seqs = list(tx.values())
+    rows = []
+    for j, (sample, group) in enumerate([("GSMT1", "case"), ("GSMT2", "case"),
+                                         ("GSMT3", "control"), ("GSMT4", "control")]):
+        run = f"SRR90000{j}"
+        weights = [5, 1, 3, 3, 1, 5] if group == "case" else [1, 5, 3, 3, 5, 1]
+        paths = [fq / f"{run}_1.fastq.gz", fq / f"{run}_2.fastq.gz"]
+        with gzip.open(paths[0], "wt") as f1, gzip.open(paths[1], "wt") as f2:
+            for r in range(4000):
+                s = rng.choices(seqs, weights)[0]
+                st = rng.randint(0, len(s) - 300)
+                frag = s[st:st + 300]
+                m1, m2 = (rc(frag)[:75], frag[:75]) if a.strand == "reverse" else \
+                    (frag[:75], rc(frag)[:75])
+                f1.write(f"@{run}.{r}/1\n{m1}\n+\n{'I' * 75}\n")
+                f2.write(f"@{run}.{r}/2\n{m2}\n+\n{'I' * 75}\n")
+        row = {"sample": sample, "run": run, "group": group,
+               "etiology": "synthetic", "sex": "", "age": "", "race": "",
+               "strandedness": "auto"}
+        for m, p in zip((1, 2), paths):
+            b = p.read_bytes()
+            row[f"fastq_{m}"] = f"file://{p}"
+            row[f"bytes_{m}"] = len(b)
+            row[f"md5_{m}"] = hashlib.md5(b).hexdigest()
+        rows.append(row)
+    cols = list(rows[0])
+    with open(rs / "samplesheet_test.csv", "w") as fh:
+        fh.write(",".join(cols) + "\n")
+        for r in rows:
+            fh.write(",".join(str(r[c]) for c in cols) + "\n")
+
+    params = {"publish_dir": str(out / "publish"), "data_dir": str(out / "data"),
+              "rnaseq_dir": str(rs), "genome_build": "GRCh38",
+              "genome_source": "synthetic test fixture", "gencode_release": 99,
+              "study_accession": "TEST", "study_batch": "test",
+              "download_retry_wait": 0}
+    (out / "params.yaml").write_text(yaml.safe_dump(params))
+    print(out / "params.yaml")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

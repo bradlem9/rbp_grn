@@ -75,3 +75,6 @@ tests/out/
 /figures/
 .pytest_cache/
 .ruff_cache/
+
+# Nextflow work directories per batch (run_slurm.sh -work-dir work_<batch>)
+/work_*/

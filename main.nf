@@ -1,0 +1,154 @@
+// rbp_grn pipeline.
+// Study branch (stage 5b): download the study RNA-seq FASTQs with size and MD5 checks,
+// quantify transcripts with Salmon against a decoy-aware GENCODE index, and check the
+// detected library type and mapping rate across samples.
+// The knockdown branch (stage 5a: SUPPA2, event tables, edge-prior model) is added in
+// later changes.
+
+include { FETCH_FASTQ   } from './modules/local/fetch_fastq'
+include { SALMON_INDEX  } from './modules/nf-core/salmon/index/main'
+include { SALMON_QUANT  } from './modules/nf-core/salmon/quant/main'
+include { CHECK_LIBTYPE } from './modules/local/check_libtype'
+
+workflow {
+    // Images from docs/containers.tsv that processes in this workflow use. A name missing
+    // from the TSV would leave `container` null and run the task outside Singularity
+    // without any error, so stop before any task starts.
+    def required_containers = ['rbp-grn-python']
+    def missing_containers = required_containers.findAll { n -> !params.containers[n] }
+    if (missing_containers) {
+        error "No published image for ${missing_containers} in ${params.containers_tsv} (build and record it with scripts/build_containers.sh)"
+    }
+    ['publish_dir', 'study_batch', 'genome_build', 'gencode_release'].each { p ->
+        if (params[p] == null || params[p] == '') {
+            error "Missing --${p} (set it in conf/params.cluster.yaml)"
+        }
+    }
+    if (!(params.study_batch ==~ /[A-Za-z0-9_-]+/)) {
+        error "study_batch '${params.study_batch}' may only contain letters, digits, _ and -"
+    }
+    def ref_dir = "${params.data_dir}/reference"
+    def rel = params.gencode_release
+    def transcripts = params.transcripts_fasta ?: "${ref_dir}/gencode.v${rel}.transcripts.fa.gz"
+    def genome = params.genome_fasta ?: "${ref_dir}/GRCh38.primary_assembly.genome.fa.gz"
+    def gtf = params.gtf ?: "${ref_dir}/gencode.v${rel}.annotation.gtf"
+    def samplesheet = params.samplesheet ?: "${params.rnaseq_dir}/samplesheet_${params.study_batch}.csv"
+    log.info "Reference: ${params.genome_build} (${params.genome_source}), GENCODE v${rel}"
+    log.info "Samplesheet: ${samplesheet}"
+
+    ch_samplesheet = channel.value(file(samplesheet, checkIfExists: true))
+
+    // Sample identity comes from the samplesheet rows, never from file names or order.
+    ch_samples = channel.fromPath(samplesheet, checkIfExists: true)
+        .splitCsv(header: true)
+        .map { row ->
+            ['sample', 'run', 'group', 'strandedness', 'fastq_1', 'fastq_2', 'bytes_1',
+             'bytes_2', 'md5_1', 'md5_2'].each { col ->
+                if (!row[col]) {
+                    error "Samplesheet row missing '${col}': ${row}"
+                }
+            }
+            if (!(row.sample ==~ /[A-Za-z0-9_.-]+/)) {
+                error "Unsupported characters in sample '${row.sample}'"
+            }
+            if (!(row.run ==~ /[SED]RR\d+/)) {
+                error "Bad run accession '${row.run}' for ${row.sample}"
+            }
+            // file:// URLs only in the cloud test profile (local synthetic FASTQs)
+            def scheme = params.allow_file_urls ? '(https://|file:///)' : 'https://'
+            [1, 2].each { m ->
+                def url_pattern = scheme + '[A-Za-z0-9._/-]+_' + m + '\\.fastq\\.gz'
+                if (!(row["fastq_${m}"] ==~ url_pattern)) {
+                    error "${row.sample}: fastq_${m} must be an https URL ending _${m}.fastq.gz: ${row["fastq_${m}"]}"
+                }
+                if (!(row["md5_${m}"] ==~ /[0-9a-f]{32}/)) {
+                    error "${row.sample}: md5_${m} is not an MD5"
+                }
+                if (!(row["bytes_${m}"] ==~ /\d+/)) {
+                    error "${row.sample}: bytes_${m} is not a byte count"
+                }
+            }
+            if (!(row.strandedness in ['auto', 'unstranded', 'forward', 'reverse'])) {
+                error "${row.sample}: strandedness must be auto, unstranded, forward or reverse"
+            }
+            def meta = [id: row.sample, run: row.run, group: row.group,
+                        strandedness: row.strandedness, single_end: false]
+            [meta, [row.fastq_1, row.fastq_2], [row.bytes_1 as Long, row.bytes_2 as Long],
+             [row.md5_1, row.md5_2]]
+        }
+
+    // Duplicate samples or runs would silently overwrite each other's outputs.
+    ch_samples
+        .map { meta, _u, _s, _m -> [meta.id, meta.run] }
+        .toList()
+        .map { pairs ->
+            ['sample', 'run'].eachWithIndex { what, i ->
+                def dups = pairs.collect { p -> p[i] }.countBy { k -> k }.findAll { _k, n -> n > 1 }.keySet()
+                if (dups) {
+                    error "Duplicate ${what}s in the samplesheet: ${dups}"
+                }
+            }
+            if (!pairs) {
+                error "Samplesheet ${samplesheet} has no samples"
+            }
+            log.info "Samplesheet: ${pairs.size()} samples"
+            pairs.size()
+        }
+
+    FETCH_FASTQ(ch_samples)
+
+    ch_index_in = channel.value([[id: "gencode_v${rel}"], file(transcripts, checkIfExists: true),
+                                 file(genome, checkIfExists: true)])
+    SALMON_INDEX(ch_index_in)
+
+    ch_ref = SALMON_INDEX.out.index
+        .map { _meta, index -> [[id: "gencode_v${rel}"], index, file(gtf, checkIfExists: true), []] }
+    SALMON_QUANT(FETCH_FASTQ.out.reads, ch_ref)
+
+    // One CHECK_LIBTYPE over all samples, with ids and directories in matching order.
+    ch_results = SALMON_QUANT.out.results
+        .toSortedList { a, b -> a[0].id <=> b[0].id }
+    CHECK_LIBTYPE(
+        ch_samplesheet,
+        ch_results.map { rs -> rs.collect { r -> r[0].id } },
+        ch_results.map { rs -> rs.collect { r -> r[1] } },
+    )
+
+    // Run report: reference, study and settings of this run, next to the tool versions.
+    channel.of(
+        "genome_build: ${params.genome_build}\n",
+        "genome_source: ${params.genome_source}\n",
+        "gencode_release: ${rel}\n",
+        "transcripts_fasta: ${transcripts}\n",
+        "genome_fasta: ${genome}\n",
+        "gtf: ${gtf}\n",
+        "study_accession: ${params.study_accession}\n",
+        "study_batch: ${params.study_batch}\n",
+        "samplesheet: ${samplesheet}\n",
+        "salmon_index_args: '${params.salmon_index_args}'\n",
+        "salmon_quant_args: '${params.salmon_quant_args}'\n",
+        "min_percent_mapped: ${params.min_percent_mapped}\n",
+        "pipeline_commit: ${workflow.commitId ?: 'unknown (not run from a git revision)'}\n",
+        "nextflow_version: ${nextflow.version}\n",
+        "session_id: ${workflow.sessionId}\n",
+    ).collectFile(
+        name: 'run_report.yml',
+        storeDir: "${params.publish_dir}/results/${params.study_batch}/pipeline_info",
+        sort: false,
+    )
+
+    // Tool versions: local modules write versions.yml, nf-core modules use the
+    // 'versions' topic.
+    ch_topic_versions = channel.topic('versions')
+        .map { proc, tool, version -> "\"${proc}\":\n    ${tool}: ${version}\n" }
+    FETCH_FASTQ.out.versions
+        .mix(CHECK_LIBTYPE.out.versions)
+        .map { f -> f.text.trim() + '\n' }
+        .mix(ch_topic_versions)
+        .unique()
+        .collectFile(
+            name: 'software_versions.yml',
+            storeDir: "${params.publish_dir}/results/${params.study_batch}/pipeline_info",
+            sort: true,
+        )
+}
