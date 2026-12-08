@@ -6,6 +6,7 @@ from pathlib import Path
 
 import openpyxl
 import pandas as pd
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parent.parent
@@ -113,3 +114,13 @@ def test_vn_regulators_runs_end_to_end(tmp_path):
     assert r.returncode == 0, r.stdout + r.stderr
     assert (d / "rbp_lists" / "splicing_rbps_final.txt").read_text().split() == ["PTBP1", "RBFOX2"]
     assert list((proj / "logs").glob("07b_vannostrand_regulators_*.log"))
+
+
+@pytest.mark.parametrize("step", ["download-reference", "download-encode-quant"])
+def test_every_slurm_step_has_an_sbatch_script(step):
+    s = (REPO / "slurm" / f"{step}.sbatch").read_text()
+    for line in ("#SBATCH --partition=defq", "#SBATCH --ntasks=1", "#SBATCH --cpus-per-task=",
+                 "#SBATCH --mem=", "#SBATCH --output=logs/%x_%j.log", "set -euo pipefail",
+                 f"pixi run --locked {step}"):
+        assert line in s
+    assert "--time" not in s and "#SBATCH -t" not in s

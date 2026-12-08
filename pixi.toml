@@ -45,4 +45,15 @@ PYTHONPATH = "$PIXI_PROJECT_ROOT"
 test = "pytest -q tests"
 lint = { depends-on = ["lint-py", "lint-sh"] }
 lint-py = "ruff check ."
-lint-sh = "shellcheck data_procurement/*.sh"
+lint-sh = "shellcheck data_procurement/*.sh slurm/*.sbatch"
+
+# One-off setup steps (scripts/onetime.py; paths from conf/params.cluster.yaml).
+# Run from the project directory on BeeGFS. Extra arguments are passed to the step.
+# Login node:
+encode-metadata = "python scripts/onetime.py encode-metadata"
+motifs = "python scripts/onetime.py motifs"
+rbp-lists = "python scripts/onetime.py rbp-lists"
+vn-regulators = "python scripts/onetime.py vn-regulators"
+# Slurm only (sbatch slurm/<task>.sbatch); they refuse to run outside a Slurm job:
+download-reference = "python scripts/onetime.py download-reference"
+download-encode-quant = "python scripts/onetime.py download-encode-quant"
