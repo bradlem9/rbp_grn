@@ -7,24 +7,51 @@ exists for: mapping event priors onto isoforms to define **signed RBP regulons**
 **regulon activity** per sample or metacell (Component 7, idea 8). It does not depend on the
 AlterNet fork; its outputs are plain TSVs that the RBP layer (Component 1) can consume.
 
+## Status
+
+This repository is being brought in line with the lab's workflow rules. The Nextflow
+pipeline for the heavy steps does not exist yet. Until it does, run anything beyond the
+synthetic demo and the tests as a Slurm job, not on a login node. Scientific defaults and
+their sign-off status are listed in `docs/decisions.md`; datasets and storage layout in
+`docs/datasets.md`.
+
 ## Install and sanity check
 
+The environment is managed with [pixi](https://pixi.prefix.dev/latest/) and pinned by
+`pixi.lock` (linux-64). From the repository root:
+
 ```bash
-conda env create -f environment.yml      # from the repository root
-conda activate edgeprior
-python -m pytest tests -q
-edgeprior demo --out demo_out
+pixi install --locked
+pixi run test                                   # unit and smoke tests
+pixi run lint                                   # ruff (errors only) and shellcheck
+pixi run python -m edgeprior demo --out demo_out
 ```
 
-Without conda: `pip install -e ".[full,test]"`. For the data-procurement tools (Salmon,
-SUPPA2, pyfaidx, ...) use `data_procurement/environment.yml` instead, which includes
-everything above.
+`edgeprior` is used from the checkout (pixi puts the repository on `PYTHONPATH`), so call it
+as `python -m edgeprior` inside `pixi run` or `pixi shell`. SUPPA2 comes from bioconda in the
+same environment. Salmon and rMATS are not part of it; they will run from pinned
+biocontainers images inside the Nextflow pipeline.
 
 The demo builds a synthetic dataset with a planted, position-dependent RNA map, then runs every
-stage. On it the prior beats the PWM-only and random baselines under held-out-RBP CV, and
-regulon activity tracks the hidden true activity (Spearman ≈ 0.86 for training RBPs, ≈ 0.58
-for held-out RBPs, ≈ 0.29 for RBPs with no knockdown at all). These numbers only show the
-code is wired correctly; they say nothing about real data.
+stage. It writes the comparison of estimated with true regulon activity to
+`demo_out/activity_vs_truth.tsv` (Spearman correlation per RBP, grouped into trained,
+held-out and no-knockdown RBPs) and the cross-validation results to `demo_out/eval/`. Exact
+values vary with library versions. On synthetic data these numbers only show that the code is
+wired correctly; they say nothing about performance on real data.
+
+## Cluster settings
+
+Before running anything on a Slurm cluster other than the one this project was developed
+on, check that the settings match your site:
+
+- **Wall time:** nothing here sets a time limit (`--time`). If your cluster requires one,
+  add it to your job scripts and Nextflow profile.
+- **Partition:** job scripts and the Nextflow `slurm` profile use `defq`. Change it to a
+  partition that exists on your cluster.
+- **CPU and memory requests:** each job and process requests its own `--cpus-per-task` and
+  `--mem`. Check them against your node sizes and any per-user limits.
+- **Mail user:** job scripts send end-of-job mail to the project owner's address
+  (`--mail-user`). Replace it with yours or remove it.
 
 ## Getting real data
 

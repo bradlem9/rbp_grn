@@ -5,11 +5,13 @@ instructions for the parts that cannot be scripted. `run_all.sh` chains route A
 end to end; each step can also be run alone and resumes where it stopped.
 
 ```bash
-conda env create -f data_procurement/environment.yml && conda activate edgeprior-data
-# (edgeprior itself is installed by the environment file; rMATS for route B is in
-#  data_procurement/environment-rmats.yml)
-THREADS=16 bash data_procurement/run_all.sh
+pixi install --locked                       # from the repository root; see ../README.md
+THREADS=16 pixi run bash data_procurement/run_all.sh
 ```
+
+These scripts predate the Nextflow pipeline. `run_all.sh` and steps 03, 03c and 06 do heavy
+work and must run inside a Slurm job, not on a login node. rMATS (route B) is not in the pixi
+environment; it will come from a biocontainers image in the pipeline.
 
 ## What comes from where
 
@@ -26,9 +28,8 @@ THREADS=16 bash data_procurement/run_all.sh
 
 ## Steps
 
-**00 – SUPPA2.** `00_install_suppa.sh` clones SUPPA2 from GitHub and patches one import. The
-PyPI package (2.3) ships without `suppa.py`, and current statsmodels removed the
-`multipletests` import path SUPPA uses.
+**SUPPA2** comes from bioconda (`suppa` 2.4) in the pixi environment, with statsmodels
+pinned below 0.15 because SUPPA2 imports a function that statsmodels 0.15.0 removed.
 
 **02 – ENCODE manifests.** Queries the ENCODE REST API for knockdown experiments, their
 `possible_controls`, their transcript quantifications and BAMs, eCLIP peak BEDs and RBNS
@@ -123,6 +124,12 @@ activity-vs-mRNA comparisons).
   `--numGibbsSamples 20` so Component 5 can reuse the replicates. For single-cell data, only
   full-length or long-read protocols resolve splicing, and you should aggregate to metacells
   before running 08.
+
+## Cluster settings
+
+These scripts are written for a Slurm cluster. Before running them elsewhere, check the wall
+time (none is set), partition (`defq`), CPU and memory requests, and mail user against your
+site's settings, as described in `../README.md`.
 
 ## Rough resource needs
 

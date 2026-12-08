@@ -27,3 +27,12 @@ build-backend = "setuptools.build_meta"
 # Only the library is installed; data_procurement/, scripts/ and tests/ are run in place.
 [tool.setuptools.packages.find]
 include = ["edgeprior", "edgeprior.*"]
+
+# Lint only for errors (syntax, undefined names, unused imports). Style rules are
+# deliberately off so linting does not trigger reformatting of existing code.
+[tool.ruff.lint]
+select = ["E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Package __init__ files re-export the public API on purpose.
+"__init__.py" = ["F401"]

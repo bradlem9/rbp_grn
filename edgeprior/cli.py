@@ -26,7 +26,7 @@ def _cfg(path):
 
 
 def _motifs(args):
-    from .motifs import MotifBank, load_cisbp_dir, load_meme
+    from .motifs import load_cisbp_dir, load_meme
     ms = []
     rbp_map = None
     if args.motif_map:

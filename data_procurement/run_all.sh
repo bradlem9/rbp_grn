@@ -7,7 +7,6 @@ D=$(dirname "$0")
 THREADS=${THREADS:-8}
 export PYTHONPATH="$D:${PYTHONPATH:-}"
 
-bash "$D/00_install_suppa.sh" tools/SUPPA
 python "$D/02_encode_metadata.py" --out data/encode
 cat data/encode/annotation_report.txt
 ANN=${ANN:-V29}                    # set to the dominant genome_annotation in the report
@@ -16,7 +15,7 @@ bash "$D/01_download_reference.sh" "$V"          # add --phylop for conservation
 GTF=data/reference/gencode.v${V}.annotation.gtf
 
 python "$D/03_route_a_suppa.py" --gtf "$GTF" --annotation "$ANN" \
-    --suppa "python tools/SUPPA/suppa.py" --threads "$THREADS"
+    --threads "$THREADS"
 python "$D/03b_check_dpsi_sign.py" --n 5
 python "$D/04_build_event_tables.py" --ioe data/suppa/events.ioe \
     --genome data/reference/GRCh38.primary_assembly.genome.fa \
