@@ -1,0 +1,86 @@
+# Singularity recipe: the rbp_grn pixi environment "default" (Python 3.12, edgeprior's
+# dependencies, SUPPA2 2.4 with statsmodels <0.15, curl) from this repository's pixi.lock.
+# One image for every pipeline process that runs Python, SUPPA2 or curl (docs/decisions.md
+# D24; SUPPA2 runs from here rather than the nf-core community image because that image's
+# statsmodels is likely 0.15, which breaks SUPPA2's diffSplice import).
+# Used by: FETCH_FASTQ (curl + bin/fetch_url.sh + bin/verify_file.py), CHECK_LIBTYPE
+# (bin/check_libtype.py). The bin/ scripts are not copied in: Nextflow puts the
+# repository's bin/ on PATH at run time.
+#
+# Documentation and rebuild only. The image is built on a separate platform and published
+# to docker.io/bradlem9/rbp-grn-python (scripts/build_containers.sh); the pipeline reads
+# its address from docs/containers.tsv, never a local .sif.
+#
+# No local files are needed: pixi.toml and pixi.lock are downloaded from the public GitHub
+# repository at a pinned commit and checked against SHA-256 checksums, so the image always
+# matches that exact lock file. When pixi.toml or pixi.lock change, update the commit and
+# both checksums below (git log -1 --format=%H -- pixi.toml pixi.lock; sha256sum pixi.toml
+# pixi.lock); the commit must be pushed. The variable names keep the PTM_ prefix because
+# scripts/build_containers.sh (copied unchanged from fengplab/PTM) reads them by name.
+#
+# Single stage on purpose: the build platform builds unprivileged (proot), where copying
+# files between stages fails on chown. The environment is installed directly in the pixi
+# base image, which therefore also contains the pixi binary.
+
+Bootstrap: docker
+# UNVERIFIED: tag not checked against ghcr.io (unreachable from the session that wrote
+# this). 0.86.0 is the pixi version that produced pixi.lock.
+From: ghcr.io/prefix-dev/pixi:0.86.0
+
+%post -c /bin/bash
+    # bash, not the default /bin/sh (dash on Ubuntu), so pipefail is available.
+    set -euo pipefail
+
+    # Commit that last changed pixi.toml / pixi.lock, and their checksums.
+    PTM_PIXI_COMMIT=19665baf9b21f03e0587100eb1403417a9d83ef4
+    PTM_PIXI_TOML_SHA256=36db221f3604ec124a8a35f6d018645c8e09c263d38b086bccfa9db6815be168
+    PTM_PIXI_LOCK_SHA256=50c657d680a04bda7b1ca72cecbc62c79336950a94dc6793319a2179675912fd
+    RAW_BASE="https://raw.githubusercontent.com/bradlem9/rbp_grn/${PTM_PIXI_COMMIT}"
+
+    # curl for the download (ca-certificates is already in the base image).
+    # Unprivileged builds print "chown to _apt ... failed" warnings here; they are harmless.
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends curl ca-certificates
+    rm -rf /var/lib/apt/lists/*
+
+    mkdir -p /opt/rbp_grn
+    cd /opt/rbp_grn
+    curl -fsSL -o pixi.toml "${RAW_BASE}/pixi.toml"
+    curl -fsSL -o pixi.lock "${RAW_BASE}/pixi.lock"
+    # Fail the build if either file differs from the pinned commit's content.
+    printf '%s  %s\n' "${PTM_PIXI_TOML_SHA256}" pixi.toml "${PTM_PIXI_LOCK_SHA256}" pixi.lock \
+        | sha256sum -c -
+
+    # --locked: abort if pixi.lock does not match pixi.toml.
+    pixi install --locked -e default
+
+    # Remove pixi's package download cache; the installed environment does not need it.
+    pixi clean cache --yes
+
+%environment
+    export PATH=/opt/rbp_grn/.pixi/envs/default/bin:$PATH
+    export CONDA_PREFIX=/opt/rbp_grn/.pixi/envs/default
+
+%test
+    set -eu
+    python3 --version
+    curl --version
+    suppa.py --help > /dev/null
+    python3 -c "import numpy, pandas, scipy, sklearn, lightgbm, shap, statsmodels, pyfaidx, pyBigWig"
+    python3 -c "from statsmodels.sandbox.stats.multicomp import multipletests"
+
+%labels
+    org.opencontainers.image.title rbp-grn-python
+    org.opencontainers.image.source https://github.com/bradlem9/rbp_grn
+    org.opencontainers.image.revision 19665baf9b21f03e0587100eb1403417a9d83ef4
+    python.version 3.12.16
+    suppa.version 2.4
+    pixi.version 0.86.0
+    pixi.environment default
+
+%help
+    The rbp_grn pixi environment "default" (Python 3.12.16, SUPPA2 2.4, curl, edgeprior's
+    dependencies) from commit 19665baf9b21f03e0587100eb1403417a9d83ef4, installed under
+    /opt/rbp_grn/.pixi/envs/default. The lock file it was built from is at
+    /opt/rbp_grn/pixi.lock.
