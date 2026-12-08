@@ -7,17 +7,26 @@ after use unless --keep-bams. Budget roughly 30-60 min CPU per knockdown.
 Only SE events are converted to SUPPA2-style ids (see edgeprior.labels), so the
 SUPPA2 event table from the SAME GTF must be used in 04_build_event_tables.py.
 
+NOT APPROVED: route B downloads ENCODE BAMs (several TB in total; docs/decisions.md D26).
+The script refuses to run without --allow-bam-download, to be passed only after the
+download is approved. Strandedness is not assumed: --lib-type is required (check it with
+RSeQC infer_experiment.py on one BAM first).
+
 Usage:
-  python 03c_route_b_rmats.py --gtf data/reference/gencode.v29.annotation.gtf \
-     --threads 8 --scratch /scratch/$USER/bams [--limit 3]
+  python 03c_route_b_rmats.py --gtf <GENCODE GTF> --lib-type <fr-firstrand|...> \
+     --threads 8 --scratch <scratch dir> --allow-bam-download [--limit 3]
 """
 import argparse
 import shutil
 import subprocess
 from pathlib import Path
 
+import os
+
 import numpy as np
 import pandas as pd
+
+from edgeprior.runlog import DataCheckError, run_log, write_tsv
 
 from encode_api import download
 
@@ -32,11 +41,22 @@ def main():
     ap.add_argument("--scratch", default="data/bams")
     ap.add_argument("--labels-dir", default="data/labels_input")
     ap.add_argument("--threads", type=int, default=8)
-    ap.add_argument("--lib-type", default="fr-firstrand",
-                    help="ENCODE KD libraries are dUTP stranded; verify with RSeQC infer_experiment.py")
+    ap.add_argument("--lib-type", required=True,
+                    help="rMATS --libType; verify with RSeQC infer_experiment.py, do not assume")
     ap.add_argument("--keep-bams", action="store_true")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--allow-bam-download", action="store_true",
+                    help="required: confirms the BAM download (several TB) was approved")
+    ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
+    if not a.allow_bam_download:
+        raise SystemExit("route B downloads ENCODE BAMs (several TB) and is not approved "
+                         "(docs/decisions.md D26); pass --allow-bam-download once it is")
+    with run_log("03c_route_b_rmats", a, log_dir=a.log_dir, inputs=[a.gtf]):
+        build(a)
+
+
+def build(a):
     enc, out, scr = Path(a.encode_dir), Path(a.out), Path(a.scratch)
     out.mkdir(parents=True, exist_ok=True)
     kd = pd.read_csv(enc / "kd_experiments.tsv", sep="\t").fillna({"controls": ""})
@@ -72,17 +92,30 @@ def main():
                 meta = by_exp[r.accession].iloc[0]
                 rl = int(meta.get("read_length") or meta.get("mapped_read_length") or 100)
                 paired = str(meta.get("run_type", "paired-ended")).startswith("paired")
-                od.mkdir(parents=True, exist_ok=True)
-                (od / "b1.txt").write_text(",".join(map(str, kpaths)))
-                (od / "b2.txt").write_text(",".join(map(str, cpaths)))
-                cmd = [RMATS, "--b1", str(od / "b1.txt"), "--b2", str(od / "b2.txt"),
-                       "--gtf", a.gtf, "--od", str(od), "--tmp", str(od / "tmp"),
+                # run in a temporary directory, renamed to od only when rMATS succeeds
+                tmp_od = od.parent / f".{od.name}.tmp{os.getpid()}"
+                shutil.rmtree(tmp_od, ignore_errors=True)
+                tmp_od.mkdir(parents=True)
+                (tmp_od / "b1.txt").write_text(",".join(map(str, kpaths)))
+                (tmp_od / "b2.txt").write_text(",".join(map(str, cpaths)))
+                # UNVERIFIED: rMATS flags written from memory; check against the pinned
+                # rMATS --help when route B moves into the pipeline.
+                cmd = [RMATS, "--b1", str(tmp_od / "b1.txt"), "--b2", str(tmp_od / "b2.txt"),
+                       "--gtf", a.gtf, "--od", str(tmp_od), "--tmp", str(tmp_od / "tmp"),
                        "-t", "paired" if paired else "single", "--readLength", str(rl),
                        "--variable-read-length", "--libType", a.lib_type,
                        "--nthread", str(a.threads)]
                 print(f"rMATS {r.accession} ({r.rbp} {r.cell_line})")
-                subprocess.run(cmd, check=True)
-                shutil.rmtree(od / "tmp", ignore_errors=True)
+                try:
+                    subprocess.run(cmd, check=True)
+                    if not (tmp_od / "SE.MATS.JCEC.txt").exists():
+                        raise DataCheckError(f"rMATS produced no SE.MATS.JCEC.txt for "
+                                             f"{r.accession}")
+                    shutil.rmtree(tmp_od / "tmp")
+                    os.replace(tmp_od, od)
+                except BaseException:
+                    shutil.rmtree(tmp_od, ignore_errors=True)
+                    raise
                 if not a.keep_bams:
                     for p in kpaths:
                         Path(p).unlink(missing_ok=True)
@@ -95,7 +128,7 @@ def main():
         if not a.keep_bams:
             for p in cpaths:
                 Path(p).unlink(missing_ok=True)
-    pd.DataFrame(rows).to_csv(Path(a.labels_dir) / "experiments_rmats.tsv", sep="\t", index=False)
+    write_tsv(pd.DataFrame(rows), Path(a.labels_dir) / "experiments_rmats.tsv")
     print(f"wrote {len(rows)} rows -> {a.labels_dir}/experiments_rmats.tsv "
           "(use instead of, not together with, the SUPPA rows for the same knockdowns)")
 
