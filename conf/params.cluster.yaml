@@ -19,7 +19,7 @@ genome_source: GENCODE primary assembly
 # GENCODE release ENCODE used for its knockdown quantifications. Set it after
 # `pixi run encode-metadata`: the dominant genome_annotation in
 # <data_dir>/encode/annotation_report.txt (for V29, write 29).
-gencode_release: null
+gencode_release: 29
 # phyloP 100-way bigWig (~10 GB), approved 2026-12-05 (D26).
 download_phylop: true
 
