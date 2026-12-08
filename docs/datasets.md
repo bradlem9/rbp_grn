@@ -60,3 +60,19 @@ All coordinate-bearing inputs are GRCh38. Contig names differ by source: GENCODE
 `chr` names. Every join or intersect between these inputs must check that contig names agree
 (including the mitochondrial contig) and fail on zero or near-zero overlap. These checks are
 part of the library-hardening work and are not yet in the code.
+
+## Study RNA-seq: GSE141910
+
+| Item | Value |
+| - | - |
+| GEO / SRA / BioProject | GSE141910 / SRP237337 / PRJNA595151 |
+| Runs | 366 paired-end, Illumina HiSeq 2500; 361 with GEO characteristics |
+| Total FASTQ | 2,229,963,949,849 bytes (~2.2 TB) |
+| Pilot (12 samples) | 87,672,988,174 bytes (~88 GB), downloaded by the pipeline |
+
+`assets/GSE141910_runs.tsv` is the run table the samplesheet is built from: ENA read_run
+fields (FASTQ paths, sizes, MD5s) joined with the GEO sample characteristics (etiology,
+sex, age, race). It was retrieved on 2026-12-08 through the seqout metadata service (a
+mirror of SRA/ENA and GEO metadata), because ENA and GEO are not reachable from the
+session that wrote it. Every downloaded FASTQ is checked against the MD5 in this table, so
+a wrong entry fails the download rather than passing silently.

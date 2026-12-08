@@ -124,3 +124,20 @@ def test_every_slurm_step_has_an_sbatch_script(step):
                  f"pixi run --locked {step}"):
         assert line in s
     assert "--time" not in s and "#SBATCH -t" not in s
+
+
+def test_study_samplesheet_end_to_end(tmp_path):
+    f, proj, nfs = _params(tmp_path, study_accession="GSE141910", study_batch="pilot",
+                           study_n_per_group=6, study_stratify_by="sex", study_seed=20261208)
+    r = _run(f, proj, "study-samplesheet")
+    assert r.returncode == 0, r.stdout + r.stderr
+    sheet = pd.read_csv(nfs / "pub" / "data" / "rna-seq" / "samplesheet_pilot.csv")
+    assert sheet.groupby("group").size().to_dict() == {"case": 6, "control": 6}
+    assert sheet["fastq_1"].str.startswith("https://").all()
+    assert list((proj / "logs").glob("09_study_samplesheet_*.log"))
+
+
+def test_study_samplesheet_needs_study_parameters(tmp_path):
+    f, proj, _ = _params(tmp_path)
+    r = _run(f, proj, "study-samplesheet", "--dry-run")
+    assert r.returncode != 0 and "study_accession" in r.stderr

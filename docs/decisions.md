@@ -188,6 +188,45 @@ and their matched fraction is logged for review: regulon members present in the 
 usage data (a tissue expresses only part of each regulon) and GRN regulators or targets
 present in the priors (GRNBoost2 targets include isoforms without events).
 
+## Study data
+
+### D28. Study RNA-seq: GSE141910 (MAGNet left ventricle) — accepted 2026-12-08
+
+Left-ventricle RNA-seq from non-failing donor hearts and failing hearts (DCM, HCM, PPCM);
+366 paired-end runs on SRA (SRP237337), public. GEO's processed files are gene-level only,
+so quantification starts from the FASTQs. The edge-prior model is trained on K562/HepG2
+knockdowns; cardiac regulators that ENCODE did not knock down (for example RBFOX1, RBM20)
+cannot have predicted regulons. Five runs belong to GEO samples that are still private
+and have no etiology; they are excluded.
+
+### D29. Pilot: 12 samples, 6 failing vs 6 non-failing, balanced by sex — accepted 2026-12-08
+
+The user chose a 12-sample pilot (6 vs 6) before the full download (~2.2 TB). The failing
+group pools DCM, HCM and PPCM ("diseased"). Samples are drawn at random with a recorded
+seed (`study_seed` in the params file), 3 male and 3 female per group so that sex does not
+confound the comparison; the sex balance is a default proposed by Claude and can be
+switched off (`study_stratify_by: null`). Pooled etiologies add heterogeneity; restricting
+cases to DCM is the alternative. All 12 samples download at once (~88 GB on BeeGFS).
+
+### D30. Comparison: failing hearts vs non-failing donors — accepted 2026-12-08
+
+Regulon activity contrasts the failing group with the non-failing donors.
+
+### D31. Salmon settings — accepted 2026-12-08
+
+Decoy-aware index (GENCODE transcripts with the whole genome as decoys), `--libType A`
+(detected, then checked by CHECK_LIBTYPE), 20 Gibbs samples, `--seqBias --gcBias`. The user
+kept Claude's proposed defaults. Salmon 2.11.0's help does not recommend for or against the
+bias flags; both are kept, as originally proposed. Salmon 2.11.0 has no option to seed
+the Gibbs sampler, so the Gibbs samples differ between runs; the point estimates do not
+(deterministic mode is Salmon's default since 2.6.0).
+
+### D32. Near-zero mapping: a sample mapping under 1% of fragments fails the run — awaiting sign-off
+
+Applies the "zero or near-zero overlap is a failure" rule to read mapping (wrong
+reference, species or files). Low but non-zero mapping rates are reported in
+`libtype_summary.tsv`, not failed. Parameter `min_percent_mapped`.
+
 ## Infrastructure
 
 ### D24. Pipeline engine: Nextflow for repeated and heavy steps — accepted 2026-12-05
