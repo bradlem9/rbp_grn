@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from dataclasses import asdict, dataclass, field
 
+from .runlog import write_text
+
 
 @dataclass
 class LabelConfig:
@@ -82,5 +84,4 @@ class Config:
         return d
 
     def to_json(self, path) -> None:
-        with open(path, "w") as fh:
-            json.dump(self.to_dict(), fh, indent=2)
+        write_text(path, json.dumps(self.to_dict(), indent=2))
