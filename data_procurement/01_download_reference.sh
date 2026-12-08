@@ -8,6 +8,7 @@
 #
 # Usage:
 #   01_download_reference.sh <gencode_release> <out_dir> [--phylop] [--log-dir DIR]
+#                            [--attempts N] [--retry-wait SECONDS]
 #   e.g. 01_download_reference.sh 29 <publish>/data/reference --phylop
 #
 # Downloads exceed 1 GB (genome ~0.9 GB compressed, phyloP ~10 GB): run inside a Slurm
@@ -15,12 +16,15 @@
 #
 # Each file is downloaded to <name>.part (resumable) and renamed only when complete and,
 # for .gz files, only after passing `gzip -t`; decompressed copies are written the same
-# way. A file that already exists under its final name is therefore complete.
+# way. A file that already exists under its final name is therefore complete. A failed
+# transfer is resumed from its .part file up to --attempts times (default 5), waiting
+# --retry-wait seconds (default 60) between attempts; rerunning the script also resumes.
 # Writes one log, stdout and stderr combined, to <log-dir>/01_download_reference_<ts>.log.
 set -euo pipefail
 
 usage() {
-    echo "usage: $0 <gencode_release> <out_dir> [--phylop] [--log-dir DIR]" >&2
+    echo "usage: $0 <gencode_release> <out_dir> [--phylop] [--log-dir DIR]" \
+         "[--attempts N] [--retry-wait SECONDS]" >&2
     exit 2
 }
 [ $# -ge 2 ] || usage
@@ -29,15 +33,21 @@ OUT=$2
 shift 2
 PHYLOP=0
 LOG_DIR=logs
+ATTEMPTS=5
+RETRY_WAIT=60
 while [ $# -gt 0 ]; do
     case "$1" in
         --phylop) PHYLOP=1 ;;
         --log-dir) [ $# -ge 2 ] || usage; LOG_DIR=$2; shift ;;
+        --attempts) [ $# -ge 2 ] || usage; ATTEMPTS=$2; shift ;;
+        --retry-wait) [ $# -ge 2 ] || usage; RETRY_WAIT=$2; shift ;;
         *) usage ;;
     esac
     shift
 done
 case "$V" in ''|*[!0-9]*) echo "gencode_release must be a number, got '$V'" >&2; exit 2 ;; esac
+case "$ATTEMPTS" in ''|*[!0-9]*|0) echo "--attempts must be a positive integer" >&2; exit 2 ;; esac
+case "$RETRY_WAIT" in ''|*[!0-9]*) echo "--retry-wait must be a whole number of seconds" >&2; exit 2 ;; esac
 
 mkdir -p "$LOG_DIR" "$OUT"
 LOG="$(cd "$LOG_DIR" && pwd)/01_download_reference_$(date +%Y%m%d-%H%M%S).log"
@@ -62,7 +72,7 @@ echo "command: $0 $V $OUT$( [ "$PHYLOP" = 1 ] && echo ' --phylop')"
 echo "host: $(hostname)  user: $(id -un)  cwd: $PWD"
 echo "git_commit: $(git -C "$(dirname "$0")" rev-parse HEAD 2>&1 || echo unknown)"
 echo "versions: $(curl --version | head -1); $(gzip --version | head -1)"
-echo "gencode_release: $V  out_dir: $OUT"
+echo "gencode_release: $V  out_dir: $OUT  attempts: $ATTEMPTS  retry_wait: ${RETRY_WAIT}s"
 
 GENCODE="https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_${V}"
 PHYLOP_URL="https://hgdownload.soe.ucsc.edu/goldenPath/hg38/phyloP100way/hg38.phyloP100way.bw"
@@ -73,17 +83,29 @@ fetch() {  # fetch <url> <dest>
         echo "complete, skipping: $dest"
     else
         echo "downloading: $url"
-        # resume a previous partial download; curl exits 33 if the server cannot resume,
-        # in which case start that file again from scratch
-        local rc=0
-        curl -fsSL --retry 3 -C - -o "$dest.part" "$url" || rc=$?
-        if [ "$rc" -eq 33 ]; then
-            echo "server cannot resume $url; restarting it"
-            rm -f "$dest.part"
-            curl -fsSL --retry 3 -o "$dest.part" "$url"
-        elif [ "$rc" -ne 0 ]; then
-            return "$rc"
-        fi
+        # Each attempt resumes from <dest>.part (-C -). A dropped connection (for example
+        # curl exit 56, "unexpected eof") is retried by this loop: curl's own --retry does
+        # not cover it. Exit 33 means the server cannot resume; that file restarts from
+        # scratch. Any other failure is retried after a wait, up to $ATTEMPTS attempts.
+        local rc attempt=1
+        while :; do
+            rc=0
+            curl -fsSL -C - -o "$dest.part" "$url" || rc=$?
+            [ "$rc" -eq 0 ] && break
+            if [ "$rc" -eq 33 ]; then
+                echo "server cannot resume $url; restarting it"
+                rm -f "$dest.part"
+            fi
+            local have=0
+            [ -e "$dest.part" ] && have=$(wc -c < "$dest.part" | tr -d ' ')
+            echo "attempt $attempt/$ATTEMPTS failed (curl exit $rc; $have bytes so far): $url"
+            if [ "$attempt" -ge "$ATTEMPTS" ]; then
+                echo "giving up on $url after $ATTEMPTS attempts" >&2
+                return "$rc"
+            fi
+            attempt=$((attempt + 1))
+            sleep "$RETRY_WAIT"
+        done
         case "$dest" in
             *.gz)
                 if ! gzip -t "$dest.part"; then
