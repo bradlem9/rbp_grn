@@ -2,6 +2,7 @@
 """Write a tiny synthetic input set for the pipeline's cloud test runs.
 
     python tests/pipeline_fixture.py <out_dir> [--strand reverse|forward]
+    python tests/pipeline_fixture.py <out_dir> --branch knockdown
 
 Creates, under <out_dir>:
   data/reference/gencode.v99.transcripts.fa.gz   6 transcripts, GENCODE-style headers
@@ -11,7 +12,13 @@ Creates, under <out_dir>:
   data/rna-seq/samplesheet_test.csv              file:/// URLs, sizes and MD5s
   params.yaml                                    -params-file for `-profile test`
 Reads are simulated from a dUTP-like protocol (read 1 antisense: Salmon type ISR) unless
---strand forward. Synthetic data only; nothing here comes from a real sample.
+--strand forward.
+
+--branch knockdown instead writes the route A fixture (tests/route_a_fixture.py: one shRNA
+knockdown of RBPX and its control, 400 genes, 40 with a planted splicing change) as
+data/reference/gencode.v29.annotation.gtf, data/encode/{kd_experiments,kd_files}.tsv and
+data/encode/quantifications/, with a params.yaml that runs only the knockdown branch.
+Synthetic data only; nothing here comes from a real sample.
 """
 import argparse
 import gzip
@@ -33,7 +40,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("out", type=Path)
     ap.add_argument("--strand", choices=["reverse", "forward"], default="reverse")
+    ap.add_argument("--branch", choices=["study", "knockdown"], default="study")
     a = ap.parse_args(argv)
+    if a.branch == "knockdown":
+        return knockdown(a.out.resolve())
     rng = random.Random(7)
     out = a.out.resolve()
     ref = out / "data" / "reference"
@@ -97,7 +107,25 @@ def main(argv=None):
               "rnaseq_dir": str(rs), "genome_build": "GRCh38",
               "genome_source": "synthetic test fixture", "gencode_release": 99,
               "study_accession": "TEST", "study_batch": "test",
-              "download_retry_wait": 0}
+              "download_retry_wait": 0, "run_study": True, "run_knockdown": False}
+    (out / "params.yaml").write_text(yaml.safe_dump(params))
+    print(out / "params.yaml")
+    return 0
+
+
+def knockdown(out: Path) -> int:
+    from route_a_fixture import make_route_a     # tests/ is on sys.path (script directory)
+    out.mkdir(parents=True, exist_ok=True)
+    fx = make_route_a(out)
+    ref = out / "data" / "reference"
+    ref.mkdir(parents=True, exist_ok=True)
+    fx["gtf"].rename(ref / "gencode.v29.annotation.gtf")
+    (out / "data" / "suppa" / "tq").rename(out / "data" / "encode" / "quantifications")
+    params = {"publish_dir": str(out / "publish"), "data_dir": str(out / "data"),
+              "rnaseq_dir": str(out / "data" / "rna-seq"), "genome_build": "GRCh38",
+              "genome_source": "synthetic test fixture", "gencode_release": 29,
+              "study_accession": "TEST", "study_batch": "test",
+              "run_study": False, "run_knockdown": True}
     (out / "params.yaml").write_text(yaml.safe_dump(params))
     print(out / "params.yaml")
     return 0
