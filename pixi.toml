@@ -20,6 +20,9 @@ lightgbm = ">=4.1"
 shap = ">=0.44"
 pyarrow = ">=14"
 # data procurement
+# curl: the download scripts and the pipeline's FETCH_FASTQ call it; pinned here so they
+# do not depend on whichever curl is first on PATH
+curl = "*"
 requests = "*"
 openpyxl = "*"          # reads Van Nostrand Supplementary Data 1 (07b)
 pyyaml = "*"            # reads conf/params.cluster.yaml (one-off step launcher)
