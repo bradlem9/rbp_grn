@@ -105,3 +105,52 @@ def test_fetch_url_retries_on_progress(tmp_path, plan, attempts, rc, final):
         assert dest.stat().st_size == 1000 and not Path(f"{dest}.part").exists()
     else:
         assert Path(f"{dest}.part").stat().st_size > 0
+
+
+COLLECT = REPO / "bin" / "collect_experiments.py"
+
+
+def _partial(tmp_path, exps):
+    f = tmp_path / "partial.tsv"
+    f.write_text("experiment_id\trbp\tpath\n" + "".join(f"{e}\tR\tdpsi/{e}.dpsi\n" for e in exps))
+    return f
+
+
+def _dpsi(d, e, rows=1):
+    d.mkdir(exist_ok=True)
+    (d / f"{e}.dpsi").write_text("A-B_dPSI\tA-B_p-val\n" + "ev\t0.1\t0.01\n" * rows)
+
+
+def test_collect_experiments_ok(tmp_path):
+    for e in ("E1", "E2"):
+        _dpsi(tmp_path / "dpsi", e)
+    out = tmp_path / "experiments.tsv"
+    r = subprocess.run([sys.executable, COLLECT, "--partial", _partial(tmp_path, ["E1", "E2"]),
+                        "--dpsi-dir", tmp_path / "dpsi", "--out", out],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert out.read_text().splitlines()[2] == "E2\tR\tdpsi/E2.dpsi"
+
+
+@pytest.mark.parametrize("case, msg", [("missing", "no diffSplice result"),
+                                       ("empty", "has no events"),
+                                       ("extra", "without an experiment")])
+def test_collect_experiments_failures(tmp_path, case, msg):
+    _dpsi(tmp_path / "dpsi", "E1")
+    if case == "empty":
+        _dpsi(tmp_path / "dpsi", "E2", rows=0)
+    if case == "extra":
+        _dpsi(tmp_path / "dpsi", "E2")
+        _dpsi(tmp_path / "dpsi", "E3")
+    out = tmp_path / "experiments.tsv"
+    r = subprocess.run([sys.executable, COLLECT, "--partial", _partial(tmp_path, ["E1", "E2"]),
+                        "--dpsi-dir", tmp_path / "dpsi", "--out", out],
+                       capture_output=True, text=True)
+    assert r.returncode == 1 and msg in r.stderr and not out.exists()
+
+
+def test_bin_scripts_are_executable():
+    # Nextflow runs bin/ scripts by name; a missing execute bit fails only at run time
+    for f in (REPO / "bin").iterdir():
+        if f.suffix in (".py", ".sh"):
+            assert os.access(f, os.X_OK), f"{f.name} is not executable (chmod +x)"

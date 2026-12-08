@@ -1,41 +1,34 @@
-// rbp_grn pipeline.
-// Study branch (stage 5b): download the study RNA-seq FASTQs with size and MD5 checks,
-// quantify transcripts with Salmon against a decoy-aware GENCODE index, and check the
-// detected library type and mapping rate across samples.
-// The knockdown branch (stage 5a: SUPPA2, event tables, edge-prior model) is added in
-// later changes.
+// rbp_grn pipeline (Nextflow 25.10.2, DSL2). Two branches, each switched by a parameter:
+//
+// STUDY (params.run_study): download the study RNA-seq FASTQs with size and MD5 checks,
+//   quantify transcripts with Salmon against a decoy-aware GENCODE index, and check the
+//   detected library type and mapping rate across samples.
+// KNOCKDOWN (params.run_knockdown), route A: SUPPA2 events from the GENCODE GTF, one TPM
+//   table per ENCODE knockdown and control set, PSI per condition, diffSplice per
+//   knockdown (dPSI = knockdown - control), collected into experiments.tsv and checked
+//   for the dPSI sign. Event tables, features, training and prediction follow in later
+//   changes.
 
-include { FETCH_FASTQ   } from './modules/local/fetch_fastq'
-include { SALMON_INDEX  } from './modules/nf-core/salmon/index/main'
-include { SALMON_QUANT  } from './modules/nf-core/salmon/quant/main'
-include { CHECK_LIBTYPE } from './modules/local/check_libtype'
+include { FETCH_FASTQ          } from './modules/local/fetch_fastq'
+include { SALMON_INDEX         } from './modules/nf-core/salmon/index/main'
+include { SALMON_QUANT         } from './modules/nf-core/salmon/quant/main'
+include { CHECK_LIBTYPE        } from './modules/local/check_libtype'
+include { SUPPA_GENERATEEVENTS } from './modules/nf-core/suppa/generateevents/main'
+include { ROUTE_A_PREPARE      } from './modules/local/route_a_prepare'
+include { SUPPA_PSIPEREVENT    } from './modules/nf-core/suppa/psiperevent/main'
+include { SUPPA_DIFFSPLICE     } from './modules/nf-core/suppa/diffsplice/main'
+include { COLLECT_EXPERIMENTS  } from './modules/local/collect_experiments'
+include { DPSI_SIGN_CHECK      } from './modules/local/dpsi_sign_check'
 
-workflow {
-    // Images from docs/containers.tsv that processes in this workflow use. A name missing
-    // from the TSV would leave `container` null and run the task outside Singularity
-    // without any error, so stop before any task starts.
-    def required_containers = ['rbp-grn-python']
-    def missing_containers = required_containers.findAll { n -> !params.containers[n] }
-    if (missing_containers) {
-        error "No published image for ${missing_containers} in ${params.containers_tsv} (build and record it with scripts/build_containers.sh)"
-    }
-    ['publish_dir', 'study_batch', 'genome_build', 'gencode_release'].each { p ->
-        if (params[p] == null || params[p] == '') {
-            error "Missing --${p} (set it in conf/params.cluster.yaml)"
-        }
-    }
-    if (!(params.study_batch ==~ /[A-Za-z0-9_-]+/)) {
-        error "study_batch '${params.study_batch}' may only contain letters, digits, _ and -"
-    }
-    def ref_dir = "${params.data_dir}/reference"
-    def rel = params.gencode_release
-    def transcripts = params.transcripts_fasta ?: "${ref_dir}/gencode.v${rel}.transcripts.fa.gz"
-    def genome = params.genome_fasta ?: "${ref_dir}/GRCh38.primary_assembly.genome.fa.gz"
-    def gtf = params.gtf ?: "${ref_dir}/gencode.v${rel}.annotation.gtf"
-    def samplesheet = params.samplesheet ?: "${params.rnaseq_dir}/samplesheet_${params.study_batch}.csv"
-    log.info "Reference: ${params.genome_build} (${params.genome_source}), GENCODE v${rel}"
-    log.info "Samplesheet: ${samplesheet}"
+workflow STUDY {
+    take:
+    samplesheet   // path (string) of the study samplesheet
+    transcripts   // GENCODE transcript FASTA (.gz)
+    genome        // genome FASTA (.gz), used as Salmon decoys
+    gtf           // GENCODE GTF
+    rel           // GENCODE release
 
+    main:
     ch_samplesheet = channel.value(file(samplesheet, checkIfExists: true))
 
     // Sample identity comes from the samplesheet rows, never from file names or order.
@@ -114,6 +107,138 @@ workflow {
         ch_results.map { rs -> rs.collect { r -> r[1] } },
     )
 
+    emit:
+    versions = FETCH_FASTQ.out.versions.mix(CHECK_LIBTYPE.out.versions)
+}
+
+workflow KNOCKDOWN {
+    take:
+    gtf           // GENCODE GTF: the release ENCODE quantified with (D2)
+    rel           // GENCODE release
+
+    main:
+    def enc = "${params.data_dir}/encode"
+    // Repository code for the Python steps, staged into each task (see ROUTE_A_PREPARE).
+    def code = [file("${projectDir}/data_procurement", checkIfExists: true),
+                file("${projectDir}/edgeprior", checkIfExists: true)]
+    ch_gtf = channel.value(file(gtf, checkIfExists: true))
+
+    // Event types as in 03_route_a_suppa.py; boundary, threshold and exon length are left
+    // at SUPPA2's defaults (an empty value omits the option; inputs cannot be null).
+    SUPPA_GENERATEEVENTS(
+        ch_gtf.map { g -> [[id: 'events'], g] },
+        'ioe', false, 'SE SS MX RI FL', '', '', '',
+    )
+
+    ROUTE_A_PREPARE(
+        SUPPA_GENERATEEVENTS.out.events.map { _meta, files -> files },
+        ch_gtf,
+        file("${enc}/kd_experiments.tsv", checkIfExists: true),
+        file("${enc}/kd_files.tsv", checkIfExists: true),
+        file(params.encode_quant_dir ?: "${enc}/quantifications", checkIfExists: true),
+        "V${rel}",
+        code,
+    )
+    ch_events = ROUTE_A_PREPARE.out.events.map { ioe -> [[id: 'events'], ioe] }
+
+    // One condition per knockdown and per control set; the TPM file name is the
+    // condition key written by ROUTE_A_PREPARE.
+    ch_tpm = ROUTE_A_PREPARE.out.tpm
+        .flatten()
+        .map { f -> [[id: f.baseName], f] }
+    // --total-filter 0 is SUPPA2's default, as in 03_route_a_suppa.py
+    SUPPA_PSIPEREVENT(ch_tpm, ch_events, 0)
+
+    // condition key -> [tpm, psi]
+    ch_conditions = ch_tpm
+        .join(SUPPA_PSIPEREVENT.out.psi.map { meta, psi -> [meta, psi] }, failOnMismatch: true, failOnDuplicate: true)
+        .map { meta, tpm, psi -> [meta.id, tpm, psi] }
+
+    // plan rows: experiment, knockdown condition, control condition. Condition 1 is the
+    // control and condition 2 the knockdown, so dPSI = knockdown - control (kd_is_cond2=1).
+    ch_plan = ROUTE_A_PREPARE.out.plan
+        .splitCsv(header: true, sep: '\t')
+        .map { r -> [r.experiment_id, r.kd_condition, r.ctrl_condition] }
+    ch_pairs = ch_plan
+        .map { e, k, c -> [c, e, k] }
+        .combine(ch_conditions, by: 0)                 // [ctrl, exp, kd, ctrl_tpm, ctrl_psi]
+        .map { c, e, k, ct, cp -> [k, e, c, ct, cp] }
+        .combine(ch_conditions, by: 0)                 // [kd, exp, ctrl, ctrl_tpm, ctrl_psi, kd_tpm, kd_psi]
+        .combine(ROUTE_A_PREPARE.out.events)
+        // the module names its outputs after the first input's meta.id: the experiment
+        .multiMap { k, e, c, ct, cp, kt, kp, ioe ->
+            events: [[id: e], ioe]
+            cond1: [[id: e], c, ct, cp]
+            cond2: [[id: e], k, kt, kp]
+        }
+    SUPPA_DIFFSPLICE(
+        ch_pairs.events,
+        ch_pairs.cond1,
+        ch_pairs.cond2,
+        // method, area, lower bound, paired, gene correction, alpha, save TPM events,
+        // combination, median, TPM threshold, NaN threshold ('' = SUPPA2 default), as in
+        // 03_route_a_suppa.py (D11)
+        'empirical', '', '', false, false, '', false, false, false,
+        params.route_a_tpm_threshold, '',
+    )
+
+    COLLECT_EXPERIMENTS(
+        ROUTE_A_PREPARE.out.experiments,
+        SUPPA_DIFFSPLICE.out.dpsi.map { _meta, f -> f }.collect(),
+    )
+    DPSI_SIGN_CHECK(
+        COLLECT_EXPERIMENTS.out.experiments,
+        COLLECT_EXPERIMENTS.out.dpsi,
+        SUPPA_PSIPEREVENT.out.psi.map { _meta, f -> f }.collect(),
+        code,
+    )
+
+    emit:
+    experiments = COLLECT_EXPERIMENTS.out.experiments
+    versions = ROUTE_A_PREPARE.out.versions
+        .mix(COLLECT_EXPERIMENTS.out.versions, DPSI_SIGN_CHECK.out.versions)
+}
+
+workflow {
+    // Images from docs/containers.tsv that processes in this workflow use. A name missing
+    // from the TSV would leave `container` null and run the task outside Singularity
+    // without any error, so stop before any task starts.
+    def required_containers = ['rbp-grn-python']
+    def missing_containers = required_containers.findAll { n -> !params.containers[n] }
+    if (missing_containers) {
+        error "No published image for ${missing_containers} in ${params.containers_tsv} (build and record it with scripts/build_containers.sh)"
+    }
+    ['publish_dir', 'study_batch', 'genome_build', 'gencode_release'].each { p ->
+        if (params[p] == null || params[p] == '') {
+            error "Missing --${p} (set it in conf/params.cluster.yaml)"
+        }
+    }
+    if (!(params.study_batch ==~ /[A-Za-z0-9_-]+/)) {
+        error "study_batch '${params.study_batch}' may only contain letters, digits, _ and -"
+    }
+    if (!params.run_study && !params.run_knockdown) {
+        error "Nothing to run: run_study and run_knockdown are both false"
+    }
+    def ref_dir = "${params.data_dir}/reference"
+    def rel = params.gencode_release
+    def transcripts = params.transcripts_fasta ?: "${ref_dir}/gencode.v${rel}.transcripts.fa.gz"
+    def genome = params.genome_fasta ?: "${ref_dir}/GRCh38.primary_assembly.genome.fa.gz"
+    def gtf = params.gtf ?: "${ref_dir}/gencode.v${rel}.annotation.gtf"
+    def samplesheet = params.samplesheet ?: "${params.rnaseq_dir}/samplesheet_${params.study_batch}.csv"
+    log.info "Reference: ${params.genome_build} (${params.genome_source}), GENCODE v${rel}"
+    log.info "Branches: study=${params.run_study} knockdown=${params.run_knockdown}"
+
+    ch_versions = channel.empty()
+    if (params.run_study) {
+        log.info "Samplesheet: ${samplesheet}"
+        STUDY(samplesheet, transcripts, genome, gtf, rel)
+        ch_versions = ch_versions.mix(STUDY.out.versions)
+    }
+    if (params.run_knockdown) {
+        KNOCKDOWN(gtf, rel)
+        ch_versions = ch_versions.mix(KNOCKDOWN.out.versions)
+    }
+
     // Run report: reference, study and settings of this run, next to the tool versions.
     channel.of(
         "genome_build: ${params.genome_build}\n",
@@ -128,6 +253,10 @@ workflow {
         "salmon_index_args: '${params.salmon_index_args}'\n",
         "salmon_quant_args: '${params.salmon_quant_args}'\n",
         "min_percent_mapped: ${params.min_percent_mapped}\n",
+        "run_study: ${params.run_study}\n",
+        "run_knockdown: ${params.run_knockdown}\n",
+        "encode_annotation: V${rel}\n",
+        "route_a_tpm_threshold: ${params.route_a_tpm_threshold}\n",
         "pipeline_commit: ${workflow.commitId ?: 'unknown (not run from a git revision)'}\n",
         "nextflow_version: ${nextflow.version}\n",
         "session_id: ${workflow.sessionId}\n",
@@ -141,8 +270,7 @@ workflow {
     // 'versions' topic.
     ch_topic_versions = channel.topic('versions')
         .map { proc, tool, version -> "\"${proc}\":\n    ${tool}: ${version}\n" }
-    FETCH_FASTQ.out.versions
-        .mix(CHECK_LIBTYPE.out.versions)
+    ch_versions
         .map { f -> f.text.trim() + '\n' }
         .mix(ch_topic_versions)
         .unique()
