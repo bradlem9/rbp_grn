@@ -22,6 +22,7 @@ pyarrow = ">=14"
 # data procurement
 requests = "*"
 openpyxl = "*"          # reads Van Nostrand Supplementary Data 1 (07b)
+pyyaml = "*"            # reads conf/params.cluster.yaml (one-off step launcher)
 pyfaidx = "*"           # genome sequence extraction (04)
 pybigwig = "*"          # phyloP conservation features (04)
 suppa = "2.4.*"         # SUPPA2 from bioconda; provides suppa.py
