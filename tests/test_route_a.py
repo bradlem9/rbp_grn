@@ -71,3 +71,40 @@ def test_route_a_fails_on_transcript_id_mismatch(tmp_path):
                        cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode != 0
     assert "event transcripts found in ENCODE quantifications" in r.stdout + r.stderr
+
+
+def _revcomp(s):
+    return s.translate(str.maketrans("ACGT", "TGCA"))[::-1]
+
+
+def test_event_tables_extract_minus_strand_regions(route_a):
+    root, fx = route_a
+    _run([DP / "04_build_event_tables.py", "--ioe", "data/suppa/events.ioe",
+          "--genome", fx["genome"], "--from-dpsi", "data/suppa/dpsi", "--flank", "250"], root)
+    out = root / "data/edgeprior_inputs"
+    ev = pd.read_csv(out / "events.tsv", sep="\t")
+    assert len(ev) == 400 and set(ev["event_type"]) == {"SE"}
+    genome = "".join(fx["genome"].read_text().split(">chrM")[0].splitlines()[1:])
+    # gene 0 is on the minus strand: exons 1000-1100, 1400-1500 (skipped), 1800-1900,
+    # GTF 1-based closed; python slices below are 0-based half-open
+    eid = ev.loc[ev["gene_id"] == "ENSG00000.1", "event_id"].item()
+    assert eid.endswith(":-")
+    reg = pd.read_csv(out / "regions.tsv", sep="\t").query("event_id == @eid") \
+        .set_index("channel")["sequence"]
+    assert reg["alt"] == _revcomp(genome[1399:1500])          # skipped exon 1400-1500
+    assert reg["up_flank"] == _revcomp(genome[1500:1750])     # intron after it, 250 nt
+    assert reg["down_flank"] == _revcomp(genome[1149:1399])   # intron before it, 250 nt
+    iso = pd.read_csv(out / "isoform_events.tsv", sep="\t").query("event_id == @eid")
+    assert dict(zip(iso["isoform_id"], iso["sign"])) == {"ENST000001.1": 1, "ENST000002.1": -1}
+
+
+def test_event_tables_fail_on_contig_name_mismatch(route_a, tmp_path):
+    root, fx = route_a
+    renamed = tmp_path / "genome_ensembl_names.fa"
+    renamed.write_text(fx["genome"].read_text().replace(">chr1", ">1").replace(">chrM", ">MT"))
+    r = subprocess.run([sys.executable, DP / "04_build_event_tables.py", "--ioe",
+                        root / "data/suppa/events.ioe", "--genome", renamed,
+                        "--out", tmp_path / "out", "--log-dir", tmp_path / "logs"],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and "no contig names shared" in r.stdout + r.stderr
+    assert not (tmp_path / "out").exists()
