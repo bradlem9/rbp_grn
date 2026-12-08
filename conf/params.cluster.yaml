@@ -1,6 +1,8 @@
 # Cluster parameters for rbp_grn: the one place for cluster-specific paths and settings.
 # Read by scripts/onetime.py (one-off setup steps) and, from stage 5, by the Nextflow
 # pipeline (-params-file). Paths are as seen from the cluster.
+run_study: true
+run_knockdown: true
 
 # --- storage (docs/datasets.md; docs/decisions.md D25)
 # BeeGFS: launch directory; holds logs/, .pixi/ and, later, Nextflow's work/ and caches.
@@ -48,4 +50,4 @@ run_knockdown: false
 # --- literature, downloaded by hand (docs/datasets.md)
 # Full path of Van Nostrand et al. 2020 Supplementary Data 1 (.xlsx), e.g.
 # /home/bradlem9/isilon/src/rbp_grn/data/literature/<file name>.xlsx
-vannostrand_sd1: null
+vannostrand_sd1: /home/bradlem9/isilon/src/rbp_grn/data/literature/Supplementary_Data_1.xlsx
