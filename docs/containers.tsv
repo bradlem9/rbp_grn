@@ -1,1 +1,2 @@
 name	image	recipe_sha256	built_utc	wave_cli
+rbp-grn-python	oras://docker.io/bradlem9/rbp-grn-python:773a7009eae31eb5	1d3c8430e9309984d38f392ac8208e3ae24778f3c1fdc5f9c08751d2840612d7	2026-12-08T21:14:40Z	1.10.0_a7f487c
