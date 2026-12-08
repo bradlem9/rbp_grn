@@ -212,6 +212,21 @@ cases to DCM is the alternative. All 12 samples download at once (~88 GB on BeeG
 
 Regulon activity contrasts the failing group with the non-failing donors.
 
+### D31. Salmon settings — accepted 2026-12-08
+
+Decoy-aware index (GENCODE transcripts with the whole genome as decoys), `--libType A`
+(detected, then checked by CHECK_LIBTYPE), 20 Gibbs samples, `--seqBias --gcBias`. The user
+kept Claude's proposed defaults. Salmon 2.11.0's help does not recommend for or against the
+bias flags; both are kept, as originally proposed. Salmon 2.11.0 has no option to seed
+the Gibbs sampler, so the Gibbs samples differ between runs; the point estimates do not
+(deterministic mode is Salmon's default since 2.6.0).
+
+### D32. Near-zero mapping: a sample mapping under 1% of fragments fails the run — awaiting sign-off
+
+Applies the "zero or near-zero overlap is a failure" rule to read mapping (wrong
+reference, species or files). Low but non-zero mapping rates are reported in
+`libtype_summary.tsv`, not failed. Parameter `min_percent_mapped`.
+
 ## Infrastructure
 
 ### D24. Pipeline engine: Nextflow for repeated and heavy steps — accepted 2026-12-05

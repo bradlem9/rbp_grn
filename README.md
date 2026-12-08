@@ -10,8 +10,10 @@ AlterNet fork; its outputs are plain TSVs that the RBP layer (Component 1) can c
 ## Status
 
 This repository is being brought in line with the lab's workflow rules. The Nextflow
-pipeline for the heavy steps does not exist yet. Until it does, run anything beyond the
-synthetic demo and the tests as a Slurm job, not on a login node. Scientific defaults and
+pipeline (`main.nf`) currently covers the study RNA-seq: FASTQ download, Salmon
+quantification and a library-type check (see "Pipeline" below). The knockdown branch
+(SUPPA2, event tables, edge-prior model) is not in it yet; until it is, run those steps as a
+Slurm job, not on a login node. Scientific defaults and
 their sign-off status are listed in `docs/decisions.md`; datasets and storage layout in
 `docs/datasets.md`.
 
@@ -29,8 +31,8 @@ pixi run python -m edgeprior demo --out demo_out
 
 `edgeprior` is used from the checkout (pixi puts the repository on `PYTHONPATH`), so call it
 as `python -m edgeprior` inside `pixi run` or `pixi shell`. SUPPA2 comes from bioconda in the
-same environment. Salmon and rMATS are not part of it; they will run from pinned
-biocontainers images inside the Nextflow pipeline.
+same environment. Salmon is not part of it; it runs inside the Nextflow pipeline from the
+image nf-core pins for Salmon 2.11.0.
 
 The demo builds a synthetic dataset with a planted, position-dependent RNA map, then runs every
 stage. It writes the comparison of estimated with true regulon activity to
@@ -75,6 +77,7 @@ In order:
 | 7 | `pixi run rbp-lists` | login node | GO-based regulator lists in `<data_dir>/rbp_lists/` |
 | 8 | download Supplementary Data 1 by hand and set `vannostrand_sd1` | — | see `data_procurement/README.md` |
 | 9 | `pixi run vn-regulators` | login node | `splicing_rbps_final.txt` in `<data_dir>/rbp_lists/` |
+| 10 | `pixi run study-samplesheet` | login node | `samplesheet_<study_batch>.csv` in `<rnaseq_dir>/` (the pipeline's input) |
 
 Steps 4 and 5 can run at the same time. Check `<data_dir>/encode/download_sizes.tsv` before
 step 5 against the approved sizes in `docs/datasets.md`. Extra arguments after a task name go
@@ -83,6 +86,50 @@ to the underlying script (for example `pixi run motifs --min-enrichment 2`).
 Steps that repeat per knockdown or per sample (SUPPA2, event tables, features, training,
 regulons) will run in the Nextflow pipeline. Until it exists, the scripts in
 `data_procurement/` can be run directly as described there, inside a Slurm job.
+
+## Pipeline
+
+`main.nf` (Nextflow 25.10.2) runs the study RNA-seq for the samples in
+`<rnaseq_dir>/samplesheet_<study_batch>.csv`:
+
+| Process | Per | Does | Container |
+| - | - | - | - |
+| `FETCH_FASTQ` | sample | downloads both FASTQs from ENA over HTTPS (resumes after dropped connections) and checks size and MD5 | `rbp-grn-python` |
+| `SALMON_INDEX` | run | decoy-aware index of the GENCODE transcripts with the genome as decoys (nf-core module) | nf-core's Salmon 2.11.0 image |
+| `SALMON_QUANT` | sample | `--libType A --numGibbsSamples 20 --seqBias --gcBias` (nf-core module) | nf-core's Salmon 2.11.0 image |
+| `CHECK_LIBTYPE` | run | tabulates detected library type and mapping rate; fails if samples disagree, contradict the samplesheet, or map below `min_percent_mapped` | `rbp-grn-python` |
+
+Run it from the project directory on BeeGFS, after `pixi run study-samplesheet` and the
+reference download (one-off steps 4 and 10):
+
+```bash
+mkdir -p logs
+sbatch run_slurm.sh                 # add -stub-run to check the wiring first
+```
+
+`run_slurm.sh` reads `conf/params.cluster.yaml` and uses the work directory
+`work_<study_batch>` on BeeGFS. Outputs are copied to NFS under
+`<publish_dir>/results/<study_batch>/`: `salmon/<sample>/` (Salmon's output, including
+`quant.sf` and the Gibbs samples in `aux_info/bootstrap/`), `salmon/libtype_summary.tsv`, and
+`pipeline_info/` (`run_report.yml` with the reference and settings,
+`software_versions.yml`, Nextflow's report, timeline and trace). Downloaded FASTQs stay in
+the work directory and are not published; delete `work_<study_batch>` once the results are
+checked.
+
+Images are listed in `docs/containers.md`. The pipeline stops before any task starts if an
+image it needs is not recorded in `docs/containers.tsv`.
+
+Checking the wiring without the cluster (local executor, no containers):
+
+```bash
+pixi run python tests/pipeline_fixture.py tests/out/pipe
+nextflow run main.nf -profile test -stub-run -params-file tests/out/pipe/params.yaml \
+    --containers_tsv tests/data/containers.tsv
+```
+
+The same command without `-stub-run` runs the tools for real on the synthetic data when
+`salmon` (2.11.0) and the pixi environment are on `PATH`. The `test` profile is for that and
+for stub runs only; never use it for cluster runs.
 
 ## Getting real data
 

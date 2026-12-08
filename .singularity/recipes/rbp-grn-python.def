@@ -32,8 +32,8 @@ From: ghcr.io/prefix-dev/pixi:0.86.0
     set -euo pipefail
 
     # Commit that last changed pixi.toml / pixi.lock, and their checksums.
-    PTM_PIXI_COMMIT=19665baf9b21f03e0587100eb1403417a9d83ef4
-    PTM_PIXI_TOML_SHA256=36db221f3604ec124a8a35f6d018645c8e09c263d38b086bccfa9db6815be168
+    PTM_PIXI_COMMIT=bbee1676f20523aac3ff3c6e84c8f643dea5cde8
+    PTM_PIXI_TOML_SHA256=f39f9e0d6d6b72e53dc0f1a6c2faef0fad96fa41ca971fe61710374753ac71f9
     PTM_PIXI_LOCK_SHA256=50c657d680a04bda7b1ca72cecbc62c79336950a94dc6793319a2179675912fd
     RAW_BASE="https://raw.githubusercontent.com/bradlem9/rbp_grn/${PTM_PIXI_COMMIT}"
 
@@ -73,7 +73,7 @@ From: ghcr.io/prefix-dev/pixi:0.86.0
 %labels
     org.opencontainers.image.title rbp-grn-python
     org.opencontainers.image.source https://github.com/bradlem9/rbp_grn
-    org.opencontainers.image.revision 19665baf9b21f03e0587100eb1403417a9d83ef4
+    org.opencontainers.image.revision bbee1676f20523aac3ff3c6e84c8f643dea5cde8
     python.version 3.12.16
     suppa.version 2.4
     pixi.version 0.86.0
@@ -81,6 +81,6 @@ From: ghcr.io/prefix-dev/pixi:0.86.0
 
 %help
     The rbp_grn pixi environment "default" (Python 3.12.16, SUPPA2 2.4, curl, edgeprior's
-    dependencies) from commit 19665baf9b21f03e0587100eb1403417a9d83ef4, installed under
+    dependencies) from commit bbee1676f20523aac3ff3c6e84c8f643dea5cde8, installed under
     /opt/rbp_grn/.pixi/envs/default. The lock file it was built from is at
     /opt/rbp_grn/pixi.lock.
