@@ -86,11 +86,11 @@ published RNA maps lies within a few hundred nucleotides of the splice sites.
 - RBNS PWMs are built from each RBP's top 10 enriched 5-mers aligned to the best one and
   weighted by R − 1. This is a simple heuristic, not a published method; consensus
   sequences must be checked against known motifs before use.
-- **Known weakness (found 2026-12-08, open):** the builder accepts any k-mer with R > 1, so
-  an RBNS table with no real enrichment (all R ≈ 1.01 in a synthetic test) still yields a
-  confident-looking PWM. Proposed fix, not applied: require the top k-mer's enrichment to
-  exceed a minimum (for example R ≥ 1.5, a value to be chosen) and drop the RBP's RBNS motif
-  otherwise. Until decided, check every RBNS consensus by hand.
+- **Minimum enrichment, accepted 2026-12-08:** the most enriched k-mer must reach R ≥ 1.5,
+  otherwise the RBP gets no RBNS motif (`05_motifs.py --min-enrichment`). Added because the
+  builder accepted any k-mer with R > 1, so a table with no real enrichment (all R ≈ 1.01 in
+  a synthetic test) still produced a confident-looking PWM. Consensus sequences should still
+  be checked against known motifs.
 
 ### D11. SUPPA2 differential splicing: empirical method, transcript TPM threshold 1.0, no gene-level correction — awaiting sign-off
 

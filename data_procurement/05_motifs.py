@@ -68,7 +68,12 @@ def read_enrichment(path: Path) -> pd.Series:
     return s.dropna().sort_values(ascending=False)
 
 
-def kmers_to_pwm(r: pd.Series, top: int, pad: int = 2) -> np.ndarray | None:
+def kmers_to_pwm(r: pd.Series, top: int, pad: int = 2,
+                 min_enrichment: float = 1.5) -> np.ndarray | None:
+    """PWM from the top enriched k-mers, or None when the table shows no real enrichment:
+    the most enriched k-mer must reach R >= min_enrichment (docs/decisions.md D10)."""
+    if r.empty or r.max() < min_enrichment:
+        return None
     r = r[r > 1.0].head(top)
     if len(r) < 2:
         return None
@@ -109,6 +114,8 @@ def main():
     ap.add_argument("--out", default="data/motifs")
     ap.add_argument("--meme-db-version")
     ap.add_argument("--top", type=int, default=10)
+    ap.add_argument("--min-enrichment", type=float, default=1.5,
+                    help="minimum R of the most enriched k-mer for an RBNS PWM (D10)")
     ap.add_argument("--k", default="5", help="RBNS k-mer size to use (5 is the most robust)")
     ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
@@ -143,7 +150,8 @@ def build(a):
         for r in one.itertuples():
             p = download(r.href, out / "rbns_raw" / f"{r.accession}.tsv", r.md5sum)
             try:
-                pwm = kmers_to_pwm(read_enrichment(p), a.top)
+                pwm = kmers_to_pwm(read_enrichment(p), a.top,
+                                   min_enrichment=a.min_enrichment)
             except (ValueError, KeyError, IndexError, pd.errors.ParserError) as e:
                 unparsed.append(f"{r.rbp} ({p.name}: {e})")   # reported below
                 continue
@@ -155,13 +163,15 @@ def build(a):
         if unparsed:
             print(f"WARNING {len(unparsed)} RBNS tables could not be parsed: {unparsed[:10]}")
         if uninformative:
-            print(f"[05] {len(uninformative)} RBPs had too few enriched k-mers or too little "
-                  f"information for a PWM: {uninformative[:20]}")
+            print(f"[05] {len(uninformative)} RBPs had no k-mer with R >= "
+                  f"{a.min_enrichment}, too few enriched k-mers, or too little information "
+                  f"for a PWM: {uninformative[:20]}")
         if not motifs:
             raise DataCheckError("no RBNS PWM could be built")
         write_meme(motifs, out / "rbns.meme")
         summary.append({"source": "RBNS", "file": "rbns.meme", "n_motifs": len(motifs),
-                        "version": f"ENCODE RBNS, k={a.k}, top {a.top} k-mers"})
+                        "version": f"ENCODE RBNS, k={a.k}, top {a.top} k-mers, "
+                                   f"min R {a.min_enrichment}"})
     else:
         print("rbns_files.tsv not found; run 02_encode_metadata.py first for RBNS motifs")
     write_tsv(pd.DataFrame(summary), out / "motif_summary.tsv")
