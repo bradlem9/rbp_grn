@@ -220,7 +220,10 @@ _ACTIVE: list = []   # stack of open RunLog objects; outputs are recorded on the
 
 
 def _record_output(path: Path) -> None:
-    if _ACTIVE:
+    # files written inside an atomic_dir's temporary directory are reported via the
+    # directory itself, not under their temporary paths
+    if _ACTIVE and not any(part.startswith(".") and ".tmp" in part
+                           for part in Path(path).parts[:-1]):
         _ACTIVE[-1].outputs.append(Path(path))
 
 
