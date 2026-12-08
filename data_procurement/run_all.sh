@@ -47,7 +47,8 @@ python -m edgeprior plot-eval --eval-dir full=results/eval no_eclip=results/eval
     --model results/model --features data/features --labels data/labels.tsv \
     --heldout-json results/priors.heldout.json --format png pdf --out figures/eval
 # Study data (after salmon, see 08_study_usage.py):
-#   python data_procurement/08_study_usage.py --gtf "$GTF" --quant-dirs quant/* --out data/study
+#   python data_procurement/08_study_usage.py --gtf "$GTF" --samplesheet samples.tsv \
+#       --out data/study        # samples.tsv: columns sample, quant_dir
 #   python -m edgeprior regulons --priors results/priors.tsv \
 #       --isoform-map data/edgeprior_inputs/isoform_events.tsv \
 #       --usage data/study/usage.tsv --iso-expr data/study/iso_tpm.tsv --out results/regulons

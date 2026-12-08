@@ -105,7 +105,9 @@ and reason for every candidate, for the thesis methods.
 
 **08 – Study data.** Turns Salmon output, or a metacell/pseudobulk TPM matrix, into filtered
 isoform usage, isoform TPM (for null matching) and gene TPM by symbol (for
-activity-vs-mRNA comparisons).
+activity-vs-mRNA comparisons). Samples are identified only through `--samplesheet`, a TSV
+with a `sample` column and, for Salmon output, a `quant_dir` column; with `--matrix` the
+samplesheet lists the matrix's column names.
 
 ## Parts that need manual work
 
