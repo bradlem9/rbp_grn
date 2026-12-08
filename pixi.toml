@@ -48,7 +48,7 @@ PYTHONPATH = "$PIXI_PROJECT_ROOT"
 test = "pytest -q tests"
 lint = { depends-on = ["lint-py", "lint-sh"] }
 lint-py = "ruff check ."
-lint-sh = "shellcheck data_procurement/*.sh slurm/*.sbatch"
+lint-sh = "shellcheck data_procurement/*.sh slurm/*.sbatch bin/*.sh scripts/*.sh run_slurm.sh"
 
 # One-off setup steps (scripts/onetime.py; paths from conf/params.cluster.yaml).
 # Run from the project directory on BeeGFS. Extra arguments are passed to the step.
