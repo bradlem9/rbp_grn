@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from .runlog import write_text
 from .sequence import one_hot
 
 from numpy.lib.stride_tricks import sliding_window_view
@@ -101,7 +102,7 @@ def write_meme(motifs: list[Motif], path) -> None:
         out.append(f"letter-probability matrix: alength= 4 w= {m.width} nsites= 20 E= 0")
         out += [" ".join(f"{v:.4f}" for v in row) for row in m.pwm]
         out.append("")
-    Path(path).write_text("\n".join(out))
+    write_text(path, "\n".join(out))
 
 
 # --------------------------------------------------------------------------- scanning
