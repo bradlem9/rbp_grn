@@ -36,10 +36,15 @@ pinned below 0.15 because SUPPA2 imports a function that statsmodels 0.15.0 remo
 enrichment tables. It downloads only metadata and prints what it found: assay titles,
 eCLIP output types, and which GENCODE version the quantifications use
 (`annotation_report.txt`). **Read that report and set `ANN` accordingly.** Everything
-downstream, including your study data, must use that same GTF.
+downstream, including your study data, must use that same GTF. It also writes
+`download_sizes.tsv`: exact totals from ENCODE's metadata for what later steps would
+download, to check against the approvals in `docs/datasets.md` first.
 
 **01 – Reference.** GENCODE GTF, transcript FASTA and GRCh38 primary-assembly genome, and
-optionally the phyloP bigWig (~10 GB).
+optionally the phyloP bigWig (~10 GB):
+`bash 01_download_reference.sh <release> <out_dir> [--phylop] [--log-dir DIR]`. Downloads
+resume after interruption, gzip files are integrity-checked before use, and the GTF's
+contigs must all be in the genome. More than 1 GB: run it inside a Slurm job.
 
 **03 – Route A (default): ENCODE RSEM quantifications → SUPPA2.** This route downloads only
 the small transcript-quantification TSVs, not reads or BAMs. It:
@@ -59,8 +64,10 @@ correlates it with SUPPA's dPSI. On a synthetic test the correlation was +1.0, c
 with control first, SUPPA's dPSI equals knockdown minus control (`kd_is_cond2=1`). Run it on a
 few real experiments anyway.
 
-**03c – Route B (optional): ENCODE BAMs → rMATS.** Gives junction counts and coverage-based
-testability, at the cost of multi-GB BAMs per sample. It streams BAMs one control group at a
+**03c – Route B (optional, not approved): ENCODE BAMs → rMATS.** Gives junction counts and
+coverage-based testability, at the cost of multi-GB BAMs per sample. The BAM download is
+not approved (`docs/decisions.md` D26), so the script refuses to run without
+`--allow-bam-download`; `--lib-type` must be given explicitly rather than assumed. It streams BAMs one control group at a
 time and deletes them afterwards. Only skipped-exon events are converted to SUPPA2-style ids.
 `edgeprior train` prints how many labeled rows join the event table; expect some loss,
 because rMATS and SUPPA2 can pick different flanking exons. Use route B to cross-check SE
@@ -108,6 +115,19 @@ isoform usage, isoform TPM (for null matching) and gene TPM by symbol (for
 activity-vs-mRNA comparisons). Samples are identified only through `--samplesheet`, a TSV
 with a `sample` column and, for Salmon output, a `quant_dir` column; with `--matrix` the
 samplesheet lists the matrix's column names.
+
+## Run logs and checks
+
+Every step writes one log, stdout and stderr combined, to `logs/<step>_<YYYYmmdd-HHMMSS>.log`
+(change with `--log-dir`), recording the command, arguments, inputs, package versions, git
+commit, outputs and whether the run succeeded. Outputs are written under temporary names and
+renamed only when complete, so an interrupted step never leaves a file that looks finished,
+and a rerun redoes only what is missing.
+
+Steps fail, rather than continue with plausible but wrong data, when inputs disagree: contig
+names that don't match, transcript or gene IDs from a different annotation, joins that match
+less than half of what they should (`docs/decisions.md` D27), empty results, or a tool that
+produced no output. Every filter logs how many rows went in and how many were kept.
 
 ## Parts that need manual work
 
