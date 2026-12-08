@@ -26,6 +26,18 @@ download_phylop: true
 # --- ENCODE
 encode_cells: [K562, HepG2]
 
+# --- study RNA-seq (docs/decisions.md D28-D30)
+# GEO series; its run table is assets/<study_accession>_runs.tsv (docs/datasets.md).
+study_accession: GSE141910
+# Name of this set of samples; the samplesheet is <rnaseq_dir>/samplesheet_<study_batch>.csv
+# and the pipeline publishes under <publish_dir>/results/<study_batch>/.
+study_batch: pilot
+# Samples per group (failing hearts vs non-failing donors); 0 = every sample.
+study_n_per_group: 6
+# Balance each group over this covariate; null to draw without strata.
+study_stratify_by: sex
+study_seed: 20261208
+
 # --- literature, downloaded by hand (docs/datasets.md)
 # Full path of Van Nostrand et al. 2020 Supplementary Data 1 (.xlsx), e.g.
 # /home/bradlem9/isilon/src/rbp_grn/data/literature/<file name>.xlsx

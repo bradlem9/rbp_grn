@@ -12,6 +12,7 @@ Steps run once per project or dataset, from the project directory on BeeGFS:
     motifs                 05  RNAcompete and RBNS PWMs
     rbp-lists              07  GO-based splicing-regulator lists
     vn-regulators          07b final regulator list from Van Nostrand Supplementary Data 1
+    study-samplesheet      09  study RNA-seq samples and their FASTQ URLs (pipeline input)
   Slurm job (sbatch slurm/<step>.sbatch; exceed login-node limits):
     download-reference     01  GRCh38 genome, GENCODE GTF/transcripts, phyloP (> 1 GB)
     download-encode-quant  03  ENCODE transcript quantifications (~20 GB)
@@ -64,6 +65,13 @@ def _build(step: str, p: dict) -> list:
                 "--gtf", gtf, "--meme", *meme,
                 "--go-list", d / "rbp_lists" / "go_splicing_regulators.txt", "--kd", kd,
                 "--out", d / "rbp_lists", "--log-dir", logs]
+    if step == "study-samplesheet":
+        return [py, DP / "09_study_samplesheet.py",
+                "--runs", REPO / "assets" / f"{p['study_accession']}_runs.tsv",
+                "--out", Path(p["rnaseq_dir"]) / f"samplesheet_{p['study_batch']}.csv",
+                "--n-per-group", str(p["study_n_per_group"]),
+                "--stratify-by", p.get("study_stratify_by") or "",
+                "--seed", str(p["study_seed"]), "--log-dir", logs]
     if step == "download-reference":
         return (["bash", DP / "01_download_reference.sh", str(rel), d / "reference"]
                 + (["--phylop"] if p.get("download_phylop") else []) + ["--log-dir", logs])
@@ -80,6 +88,8 @@ STEPS = {
     "motifs": ("login", ()),
     "rbp-lists": ("login", ()),
     "vn-regulators": ("login", ("gencode_release", "vannostrand_sd1")),
+    "study-samplesheet": ("login", ("rnaseq_dir", "study_accession", "study_batch",
+                                    "study_n_per_group", "study_seed")),
     "download-reference": ("slurm", ("gencode_release",)),
     "download-encode-quant": ("slurm", ("gencode_release",)),
 }

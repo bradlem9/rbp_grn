@@ -54,6 +54,7 @@ encode-metadata = "python scripts/onetime.py encode-metadata"
 motifs = "python scripts/onetime.py motifs"
 rbp-lists = "python scripts/onetime.py rbp-lists"
 vn-regulators = "python scripts/onetime.py vn-regulators"
+study-samplesheet = "python scripts/onetime.py study-samplesheet"
 # Slurm only (sbatch slurm/<task>.sbatch); they refuse to run outside a Slurm job:
 download-reference = "python scripts/onetime.py download-reference"
 download-encode-quant = "python scripts/onetime.py download-encode-quant"
