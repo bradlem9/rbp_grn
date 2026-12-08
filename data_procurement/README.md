@@ -126,7 +126,7 @@ and a rerun redoes only what is missing.
 
 Steps fail, rather than continue with plausible but wrong data, when inputs disagree: contig
 names that don't match, transcript or gene IDs from a different annotation, joins that match
-less than half of what they should (`docs/decisions.md` D27), empty results, or a tool that
+less than a quarter of what they should (`docs/decisions.md` D27), empty results, or a tool that
 produced no output. Every filter logs how many rows went in and how many were kept.
 
 ## Parts that need manual work

@@ -50,9 +50,11 @@ def test_atomic_dir_replaces_only_on_success(tmp_path):
 
 
 def test_check_join_thresholds():
-    assert check_join(60, 100, "x") == 0.6
+    # D27: minimum 25% (accepted 2026-12-08); exactly 25% passes
+    assert check_join(30, 100, "x") == 0.3
+    assert check_join(25, 100, "x") == 0.25
     with pytest.raises(DataCheckError):
-        check_join(40, 100, "x")
+        check_join(24, 100, "x")
     with pytest.raises(DataCheckError):
         check_join(0, 100, "x")
     with pytest.raises(DataCheckError):

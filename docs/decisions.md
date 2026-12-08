@@ -171,10 +171,11 @@ Heuristic filters to remove unstable usage ratios at low counts.
 
 ## Data-integrity checks
 
-### D27. Near-zero overlap: a join that matches under 50% of the expected rows fails — awaiting sign-off
+### D27. Near-zero overlap: a join that matches under 25% of the expected rows fails — accepted 2026-12-08
 
 The project rules treat zero or near-zero overlap after a join, intersect or merge as a
-failure. "Near-zero" needs a number; 50% is used (`edgeprior.runlog.MIN_JOIN_FRACTION`).
+failure. "Near-zero" needs a number; the user set 25% (`edgeprior.runlog.MIN_JOIN_FRACTION`),
+lowered from the 50% first proposed.
 It applies where nearly everything should match: knockdown events to the event table,
 event priors to isoforms, regulon members to the usage matrix, quantified transcripts to the
 annotation, and events to genome contigs. Joins that legitimately cover a subset (eCLIP
