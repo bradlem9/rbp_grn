@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 from .motifs import Motif, write_meme
+from .runlog import write_tsv
 
 CHANNELS = ("up_intron", "alt_exon", "down_intron")
 BG = np.array([0.27, 0.20, 0.20, 0.33])
@@ -94,9 +95,9 @@ def make_synthetic(outdir, seed: int = 0, n_genes: int = 300, n_rbps: int = 30,
     events = pd.DataFrame(ev_rows)
     regions = pd.DataFrame(reg_rows)
     truth = pd.DataFrame(truth)
-    events.to_csv(out / "events.tsv", sep="\t", index=False)
-    regions.to_csv(out / "regions.tsv", sep="\t", index=False)
-    truth.to_csv(out / "truth_edges.tsv", sep="\t", index=False)
+    write_tsv(events, out / "events.tsv")
+    write_tsv(regions, out / "regions.tsv")
+    write_tsv(truth, out / "truth_edges.tsv")
 
     # --- knockdown experiments (generic format)
     tset = {(t.rbp, t.event_id): t.direction for t in truth.itertuples()}
@@ -123,11 +124,11 @@ def make_synthetic(outdir, seed: int = 0, n_genes: int = 300, n_rbps: int = 30,
                 rows.append({"event_id": eid, "dpsi": dpsi if testable else np.nan,
                              "fdr": fdr if testable else np.nan, "testable": testable})
             p = f"kd/{r}_{cl}.tsv"
-            pd.DataFrame(rows).to_csv(out / p, sep="\t", index=False)
+            write_tsv(pd.DataFrame(rows), out / p)
             exps.append({"experiment_id": f"{r}_{cl}_shRNA", "rbp": r, "cell_line": cl,
                          "method": "shRNA", "kd_efficiency": round(eff, 3),
                          "format": "generic", "path": p})
-    pd.DataFrame(exps).to_csv(out / "experiments.tsv", sep="\t", index=False)
+    write_tsv(pd.DataFrame(exps), out / "experiments.tsv")
 
     # --- isoforms (2-3 per gene) and their event signs
     iso_rows = []
@@ -141,7 +142,7 @@ def make_synthetic(outdir, seed: int = 0, n_genes: int = 300, n_rbps: int = 30,
                 iso_rows.append({"event_id": e, "isoform_id": f"{g}.T{i}",
                                  "gene_id": g, "sign": int(pattern[i, j])})
     iso = pd.DataFrame(iso_rows)
-    iso.to_csv(out / "isoform_events.tsv", sep="\t", index=False)
+    write_tsv(iso, out / "isoform_events.tsv")
 
     # --- sample-level isoform usage driven by latent RBP activities
     samples = [f"S{i:03d}" for i in range(n_samples)]
@@ -151,12 +152,11 @@ def make_synthetic(outdir, seed: int = 0, n_genes: int = 300, n_rbps: int = 30,
     treated = cond == "treated"
     for r, shift in (("RBP00", 1.5), ("RBP01", 1.2), ("RBP02", -1.2), (rbps[-1], -1.5)):
         A.loc[treated, r] += shift
-    pd.DataFrame({"sample": samples, "condition": cond}).to_csv(out / "sample_meta.tsv",
-                                                                   sep="\t", index=False)
+    write_tsv(pd.DataFrame({"sample": samples, "condition": cond}), out / "sample_meta.tsv")
     emb = np.column_stack([np.where(treated, 3.0, 0.0) + rng.normal(0, 1, n_samples),
                            A["RBP03"].to_numpy() + rng.normal(0, 0.5, n_samples)])
-    pd.DataFrame(emb, index=samples, columns=["UMAP1", "UMAP2"]).to_csv(out / "embedding.tsv",
-                                                                         sep="\t")
+    write_tsv(pd.DataFrame(emb, index=samples, columns=["UMAP1", "UMAP2"]),
+              out / "embedding.tsv", index=True)
     eff_tab = iso.merge(truth, on="event_id")
     eff_tab["b"] = eff_tab["direction"] * eff_tab["sign"] * 0.8
     isoforms = iso.drop_duplicates("isoform_id")[["isoform_id", "gene_id"]]
@@ -176,10 +176,10 @@ def make_synthetic(outdir, seed: int = 0, n_genes: int = 300, n_rbps: int = 30,
         u_parts.append(u)
         t_parts.append(u.mul(gt, axis=0))
     usage, tpm = pd.concat(u_parts, axis=1), pd.concat(t_parts, axis=1)
-    usage.to_csv(out / "usage.tsv", sep="\t")
-    tpm.to_csv(out / "iso_tpm.tsv", sep="\t")
-    A.to_csv(out / "true_activity.tsv", sep="\t")
-    np.exp(2 + 0.6 * A + rng.normal(0, 0.8, size=A.shape)).to_csv(out / "rbp_expr.tsv", sep="\t")
+    write_tsv(usage, out / "usage.tsv", index=True)
+    write_tsv(tpm, out / "iso_tpm.tsv", index=True)
+    write_tsv(A, out / "true_activity.tsv", index=True)
+    write_tsv(np.exp(2 + 0.6 * A + rng.normal(0, 0.8, size=A.shape)), out / "rbp_expr.tsv", index=True)
     return {"rbps": rbps, "kd_rbps": sorted(set(k562) | set(hepg2)), "n_events": len(events),
             "n_true_edges": len(truth)}
 
@@ -235,7 +235,7 @@ def run_demo(outdir="demo_out", seed: int = 0) -> dict:
         grp = "heldout" if r in held else "trained" if r in trained else "no_knockdown"
         rows.append({"rbp": r, "group": grp, "spearman_vs_truth": rho})
     cmp_ = pd.DataFrame(rows)
-    cmp_.to_csv(out / "activity_vs_truth.tsv", sep="\t", index=False)
+    write_tsv(cmp_, out / "activity_vs_truth.tsv")
     print("[demo] regulon activity vs. true latent activity (mean Spearman by group):")
     print(cmp_.groupby("group")["spearman_vs_truth"].agg(["count", "mean"]).round(3).to_string())
     return {"activity_vs_truth": cmp_}
