@@ -177,6 +177,11 @@ exists for about 150 RBPs, DeepRiPe for its own RBP panel) are checked on the sh
 instead (for example, event IDs), not on RBP coverage. A lower value tolerates more ID
 mismatch silently; a higher one may fail on real annotation differences.
 
+Joins where partial overlap is the expected biological outcome fail only at zero overlap,
+and their matched fraction is logged for review: regulon members present in the study's
+usage data (a tissue expresses only part of each regulon) and GRN regulators or targets
+present in the priors (GRNBoost2 targets include isoforms without events).
+
 ## Infrastructure
 
 ### D24. Pipeline engine: Nextflow for repeated and heavy steps — accepted 2026-12-05

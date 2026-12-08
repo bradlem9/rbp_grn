@@ -14,6 +14,8 @@ import numpy as np
 import pandas as pd
 from scipy.stats import spearmanr
 
+from .runlog import DataCheckError, check_join, log_filter, require_nonempty
+
 
 def event_direction(priors: pd.DataFrame) -> pd.DataFrame:
     """Add `direction` (+1 promotes inclusion / -1 promotes skipping / 0 unknown)
@@ -47,7 +49,13 @@ def event_priors_to_isoforms(priors: pd.DataFrame, iso_map: pd.DataFrame,
     agg='noisy_or' 1 - prod(1 - p) over the isoform's events (grows with #events)
     """
     p = event_direction(priors)
+    n0 = len(p)
     p = p[p["prior"] >= min_event_prior]
+    log_filter("regulons", f"(RBP, event) priors >= {min_event_prior}", n0, len(p))
+    # every event with a prior comes from the same event table as the isoform map
+    ev = p["event_id"].unique()
+    mapped = set(iso_map["event_id"])
+    check_join(sum(e in mapped for e in ev), len(ev), "events with priors found in isoform map")
     m = p.merge(iso_map[["event_id", "isoform_id", "gene_id", "sign"]]
                 .rename(columns={"gene_id": "iso_gene_id"}), on="event_id")
     m["edge_dir"] = m["direction"] * m["sign"]
@@ -78,13 +86,26 @@ def build_regulons(iso_priors: pd.DataFrame, prior_threshold: float = 0.5,
                    require_sign: bool = True, score_col: str = "prior") -> pd.DataFrame:
     """Long table rbp, isoform_id, gene_id, sign, weight for regulon members."""
     r = iso_priors[iso_priors[score_col] >= prior_threshold]
+    log_filter("regulons", f"RBP-isoform pairs with {score_col} >= {prior_threshold}",
+               len(iso_priors), len(r))
     if require_sign:
+        n0 = len(r)
         r = r[r["sign"] != 0]
-    r = r.sort_values([ "rbp", score_col], ascending=[True, False])
+        log_filter("regulons", "pairs with a known edge sign", n0, len(r))
+    r = r.sort_values(["rbp", score_col], ascending=[True, False])
     if max_size:
+        n0 = len(r)
         r = r.groupby("rbp").head(max_size)
+        log_filter("regulons", f"pairs within the top {max_size} per RBP", n0, len(r))
     size = r.groupby("rbp")["isoform_id"].transform("size")
+    small = sorted(r.loc[size < min_size, "rbp"].unique())
+    n0, n_rbp0 = len(r), r["rbp"].nunique()
     r = r[size >= min_size]
+    log_filter("regulons", f"RBPs with >= {min_size} members", n_rbp0, r["rbp"].nunique())
+    log_filter("regulons", "pairs in regulons of sufficient size", n0, len(r))
+    if small:
+        print(f"[regulons] too small (<{min_size} members): {small[:20]}"
+              + (" ..." if len(small) > 20 else ""))
     return r[["rbp", "isoform_id", "gene_id", "sign", score_col]].rename(
         columns={score_col: "weight"}).reset_index(drop=True)
 
@@ -100,6 +121,12 @@ def annotate_with_coexpression(iso_priors: pd.DataFrame, grn: pd.DataFrame,
     that target. Categories: Supported / Data-only / Prior-only (Component 1).
     combined = rank_prior^alpha * rank_importance^(1-alpha) (weighted geometric mean)."""
     g = grn.copy()
+    # GRN targets legitimately include isoforms without events and regulators without
+    # priors, so only total disagreement fails; the overlap is logged (D27).
+    check_join(len(set(g["rbp"]) & set(iso_priors["rbp"])), g["rbp"].nunique(),
+               "GRN regulators with priors", min_fraction=0.0)
+    check_join(len(set(g["isoform_id"]) & set(iso_priors["isoform_id"])),
+               g["isoform_id"].nunique(), "GRN target isoforms with priors", min_fraction=0.0)
     g["imp_rank"] = g.groupby("isoform_id")["importance"].rank(pct=True)
     m = iso_priors.merge(g[["rbp", "isoform_id", "importance", "imp_rank"]],
                          on=["rbp", "isoform_id"], how="outer")
@@ -120,6 +147,8 @@ def _standardise_usage(usage: pd.DataFrame, eps: float) -> pd.DataFrame:
     lg = np.log(u / (1 - u))
     sd = lg.std(axis=0, ddof=1)
     keep = sd > 1e-8
+    log_filter("activity", "isoforms with non-constant usage across samples",
+               usage.shape[1], int(keep.sum()))
     z = (lg.loc[:, keep] - lg.loc[:, keep].mean(axis=0)) / sd[keep]
     return z
 
@@ -149,8 +178,15 @@ def regulon_activity(usage: pd.DataFrame, regulons: pd.DataFrame,
               negative-sign members (one-sided sets fall back to +/- their mean).
     null    : random isoform sets of identical size and sign split, each member
               drawn from the same bin of (expression decile x isoforms-per-gene).
-    Returns dict(activity, z, p, summary) of DataFrames."""
+    Returns dict(activity, z, p, summary, params) of DataFrames; params records the
+    seed and null settings so the run can be reproduced."""
+    require_nonempty(regulons, "regulon table")
     Z = _standardise_usage(usage, eps)
+    # A tissue expresses only part of each regulon, so partial overlap is expected; only
+    # total disagreement (an isoform-ID format mismatch) fails. The fraction is logged.
+    members = regulons["isoform_id"].unique()
+    check_join(int(np.isin(members, Z.columns).sum()), len(members),
+               "regulon member isoforms present in usage data", min_fraction=0.0)
     cols = np.array(Z.columns)
     col_pos = {c: i for i, c in enumerate(cols)}
     Zv = Z.to_numpy()
@@ -166,10 +202,11 @@ def regulon_activity(usage: pd.DataFrame, regulons: pd.DataFrame,
             a -= Zv[:, ineg] @ wn / wn.sum()
         return a
 
-    act, zs, ps, summ = {}, {}, {}, []
+    act, zs, ps, summ, skipped = {}, {}, {}, [], []
     for rbp, reg in regulons.groupby("rbp"):
         reg = reg[reg["isoform_id"].isin(col_pos)]
         if len(reg) < min_size:
+            skipped.append(f"{rbp} ({len(reg)})")
             continue
         idx = reg["isoform_id"].map(col_pos).to_numpy()
         w = reg["weight"].to_numpy(float) if weighted else np.ones(len(reg))
@@ -191,9 +228,19 @@ def regulon_activity(usage: pd.DataFrame, regulons: pd.DataFrame,
         ps[rbp] = (1 + (np.abs(null - mu) >= np.abs(obs - mu)).sum(0)) / (n_perm + 1)
         summ.append({"rbp": rbp, "size": len(reg), "n_pos": int((s > 0).sum()),
                      "n_neg": int((s < 0).sum()), "activity_sd": float(obs.std())})
+    log_filter("activity", f"regulons with >= {min_size} members in the usage data",
+               regulons["rbp"].nunique(), len(act))
+    if skipped:
+        print(f"[activity] skipped, members present: {skipped[:20]}"
+              + (" ..." if len(skipped) > 20 else ""))
+    if not act:
+        raise DataCheckError(f"no regulon had >= {min_size} members in the usage data")
     to_df = lambda d: pd.DataFrame(d, index=Z.index)
+    params = pd.DataFrame([{"seed": seed, "n_perm": n_perm, "weighted": weighted,
+                            "min_size": min_size, "eps": eps,
+                            "null_bins": "expression decile x isoforms per gene (cap 5)"}])
     return {"activity": to_df(act), "z": to_df(zs), "p": to_df(ps),
-            "summary": pd.DataFrame(summ)}
+            "summary": pd.DataFrame(summ), "params": params}
 
 
 def activity_vs_expression(activity: pd.DataFrame, rbp_expr: pd.DataFrame) -> pd.DataFrame:
