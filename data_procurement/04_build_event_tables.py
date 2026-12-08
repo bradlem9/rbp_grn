@@ -15,7 +15,8 @@ Outputs (in --out, default data/edgeprior_inputs):
   events.tsv          event_id, gene_id, chrom, strand, event_type, alt_len,
                       alt_truncated [, ss3_maxent, ss5_maxent, phylop_<channel>]
   regions.tsv         event_id, channel, sequence
-  region_coords.tsv   event_id, channel, chrom, start, end, strand (1-based, genomic)
+  region_coords.tsv   event_id, channel, chrom, start, end, strand
+                      (genomic, 1-based closed like GTF/SUPPA2; BED would be start-1, end)
   isoform_events.tsv  event_id, isoform_id, gene_id, sign (+1 = carries inclusion form)
   regions.fa          >event_id|channel  (input for DeepRiPe / RBPNet / embeddings)
 
@@ -29,6 +30,9 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from edgeprior.runlog import (atomic_path, check_contigs, check_join, log_filter, run_log,
+                              write_tsv)
 
 COMP = str.maketrans("ACGTNacgtn", "TGCANtgcan")
 
@@ -99,25 +103,47 @@ def main():
     ap.add_argument("--from-dpsi", help="dir of .dpsi files: keep events tested in >=1 knockdown")
     ap.add_argument("--extra-events", help="file of event ids to keep as well (e.g. study data)")
     ap.add_argument("--phylop", help="phyloP bigWig (optional, needs pyBigWig)")
+    ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
+    with run_log("04_build_event_tables", a, log_dir=a.log_dir,
+                 inputs=[a.ioe, a.genome, a.from_dpsi, a.extra_events, a.phylop]):
+        build(a)
+
+
+def build(a):
     from pyfaidx import Fasta
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
 
     ioe = pd.read_csv(a.ioe, sep="\t")
     ioe["etype"] = ioe["event_id"].str.split(";").str[1].str.split(":").str[0]
+    n0 = len(ioe)
     ioe = ioe[ioe["etype"].isin(a.types)]
+    log_filter("04", f"SUPPA2 events of types {a.types}", n0, len(ioe))
     if a.from_dpsi:
         keep = set()
+        n_files = 0
         for f in Path(a.from_dpsi).rglob("*.dpsi"):
             d = pd.read_csv(f, sep="\t")
             keep |= set(d.index[d.iloc[:, 0].notna()])
+            n_files += 1
+        print(f"[04] {len(keep)} events tested in >=1 of {n_files} knockdown .dpsi files")
         if a.extra_events:
-            keep |= set(Path(a.extra_events).read_text().split())
+            extra = set(Path(a.extra_events).read_text().split())
+            # study events come from the same events.ioe, so they should all be found
+            check_join(len(extra & set(ioe["event_id"])), len(extra),
+                       "--extra-events IDs found in the SUPPA2 event set")
+            keep |= extra
+        n0 = len(ioe)
         ioe = ioe[ioe["event_id"].isin(keep)]
+        log_filter("04", "events tested in a knockdown (or listed in --extra-events)",
+                   n0, len(ioe))
     print(f"{len(ioe)} events of types {sorted(ioe['etype'].unique())}")
 
     fa = Fasta(a.genome, as_raw=True, sequence_always_upper=True)
+    ev_chroms = ioe["event_id"].str.split(";").str[1].str.split(":").str[1]
+    check_contigs(set(ev_chroms), set(fa.keys()), "SUPPA2 events", "genome FASTA")
+    check_join(int(ev_chroms.isin(set(fa.keys())).sum()), len(ioe),
+               "events on contigs present in the genome FASTA")
     try:
         from maxentpy import maxent
     except ImportError:
@@ -127,16 +153,23 @@ def main():
     if a.phylop:
         import pyBigWig
         bw = pyBigWig.open(a.phylop)
+        check_contigs(set(ev_chroms), set(bw.chroms()), "SUPPA2 events", "phyloP bigWig")
 
     def fetch(chrom, s, e, strand):
+        # [s, e] is 1-based closed (GTF/SUPPA2); pyfaidx slices are 0-based half-open
         seq = fa[chrom][s - 1:e]
         return revcomp(seq) if strand == "-" else seq
 
-    ev_rows, reg_rows, coord_rows, skipped = [], [], [], 0
+    ev_rows, reg_rows, coord_rows = [], [], []
+    n_unsupported = n_no_contig = n_maxent_err = n_phylop_err = 0
+    maxent_err_example = None
     for r in ioe.itertuples():
         parsed = event_intervals(r.event_id, a.flank)
-        if parsed is None or parsed[1] not in fa:
-            skipped += 1
+        if parsed is None:
+            n_unsupported += 1
+            continue
+        if parsed[1] not in fa:
+            n_no_contig += 1
             continue
         etype, chrom, strand, iv = parsed
         row = {"event_id": r.event_id, "gene_id": r.gene_id, "chrom": chrom, "strand": strand,
@@ -154,10 +187,12 @@ def main():
             coord_rows.append({"event_id": r.event_id, "channel": ch, "chrom": chrom,
                                "start": s, "end": e, "strand": strand})
             if bw is not None:
+                # bigWig queries are 0-based half-open: 1-based closed [s, e] -> (s-1, e)
                 try:
                     row[f"phylop_{ch}"] = bw.stats(chrom, s - 1, e, type="mean")[0]
-                except RuntimeError:
+                except RuntimeError:          # contig absent from the bigWig; counted
                     row[f"phylop_{ch}"] = np.nan
+                    n_phylop_err += 1
         if maxent is not None and etype in ("SE", "MX"):
             s, e = iv["alt"]
             try:  # transcript-orientation 3'ss (20 intron + 3 exon), 5'ss (3 exon + 6 intron)
@@ -166,18 +201,30 @@ def main():
                 else:
                     ss3, ss5 = fetch(chrom, e - 2, e + 20, "-"), fetch(chrom, s - 6, s + 2, "-")
                 row["ss3_maxent"], row["ss5_maxent"] = maxent.score3(ss3), maxent.score5(ss5)
-            except Exception:  # noqa: BLE001
-                pass
+            except Exception as err:  # noqa: BLE001 -- counted and reported below
+                n_maxent_err += 1
+                maxent_err_example = maxent_err_example or f"{r.event_id}: {err!r}"
         ev_rows.append(row)
 
+    log_filter("04", "events of a supported type (SE, A5, A3, MX, RI)", len(ioe),
+               len(ioe) - n_unsupported)
+    log_filter("04", "events on a contig in the genome FASTA", len(ioe) - n_unsupported,
+               len(ev_rows))
+    if n_maxent_err:
+        print(f"WARNING MaxEntScan failed for {n_maxent_err} events (score left blank), "
+              f"e.g. {maxent_err_example}")
+    if n_phylop_err:
+        print(f"WARNING phyloP lookup failed for {n_phylop_err} regions (left blank)")
+
     events = pd.DataFrame(ev_rows)
-    events.to_csv(out / "events.tsv", sep="\t", index=False)
+    write_tsv(events, out / "events.tsv")
     regions = pd.DataFrame(reg_rows)
-    regions.to_csv(out / "regions.tsv", sep="\t", index=False)
-    pd.DataFrame(coord_rows).to_csv(out / "region_coords.tsv", sep="\t", index=False)
-    with open(out / "regions.fa", "w") as fh:
-        for r in regions.itertuples():
-            fh.write(f">{r.event_id}|{r.channel}\n{r.sequence}\n")
+    write_tsv(regions, out / "regions.tsv")
+    write_tsv(pd.DataFrame(coord_rows), out / "region_coords.tsv")
+    with atomic_path(out / "regions.fa") as tmp:
+        with open(tmp, "w") as fh:
+            for r in regions.itertuples():
+                fh.write(f">{r.event_id}|{r.channel}\n{r.sequence}\n")
 
     iso = []
     for r in ioe[ioe["event_id"].isin(set(events["event_id"]))].itertuples():
@@ -185,9 +232,9 @@ def main():
         for t in str(r.total_transcripts).split(","):
             iso.append({"event_id": r.event_id, "isoform_id": t, "gene_id": r.gene_id,
                         "sign": 1 if t in alt else -1})
-    pd.DataFrame(iso).to_csv(out / "isoform_events.tsv", sep="\t", index=False)
+    write_tsv(pd.DataFrame(iso), out / "isoform_events.tsv")
     print(f"wrote {len(events)} events, {len(regions)} regions, {len(iso)} isoform-event links "
-          f"to {out} ({skipped} skipped: unsupported type or contig)")
+          f"to {out}")
 
 
 if __name__ == "__main__":

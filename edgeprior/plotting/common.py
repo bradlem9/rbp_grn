@@ -10,6 +10,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
+from ..runlog import atomic_path, write_text  # noqa: E402
+
 plt.rcParams.update({
     "figure.dpi": 110, "savefig.dpi": 200, "savefig.bbox": "tight",
     "axes.spines.top": False, "axes.spines.right": False,
@@ -75,7 +77,8 @@ class Gallery:
         paths = []
         for fmt in self.formats:
             p = self.out / f"{name}.{fmt}"
-            fig.savefig(p)
+            with atomic_path(p) as tmp:
+                fig.savefig(tmp)
             paths.append(p)
         plt.close(fig)
         png = next((p for p in paths if p.suffix == ".png"), paths[0])
@@ -100,7 +103,7 @@ class Gallery:
             parts.append(f"<figcaption>{html.escape(cap)}</figcaption></figure>")
         parts.append("</body></html>")
         p = self.out / "index.html"
-        p.write_text("\n".join(parts))
+        write_text(p, "\n".join(parts))
         print(f"  [plot] gallery: {p}")
         return p
 

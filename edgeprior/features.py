@@ -25,6 +25,7 @@ import pandas as pd
 
 from .config import FeatureConfig
 from .io_utils import load_table, save_table
+from .runlog import atomic_dir, check_join, log_filter, write_text
 from .motifs import MotifBank
 from .sequence import dinuc_shuffle, encode, gc_content
 
@@ -147,19 +148,25 @@ class FeatureStore:
         return list(self.event_feats.index)
 
     def add_external(self, path, name: str) -> None:
-        self.external[name] = load_external(path, name)
+        ext = load_external(path, name)
+        # External tables may cover only some RBPs (eCLIP, DeepRiPe panels), but they are
+        # built over the same events, so nearly every event should appear in them.
+        ext_events = set(ext.index.get_level_values("event_id"))
+        check_join(sum(e in ext_events for e in self.event_ids), len(self.event_ids),
+                   f"external features '{name}': featurized events present")
+        self.external[name] = ext
 
     def save(self, outdir) -> None:
-        outdir = Path(outdir)
-        outdir.mkdir(parents=True, exist_ok=True)
-        save_table(self.seq.reset_index(), outdir / "seq_features")
-        save_table(self.events.reset_index(), outdir / "events")
-        save_table(self.event_feats, outdir / "event_features")
-        save_table(self.rbp_feats, outdir / "rbp_features")
-        for k, v in self.external.items():
-            save_table(v.reset_index(), outdir / f"ext_{k}")
-        (outdir / "external.json").write_text(json.dumps(
-            {k: list(v.index.names) for k, v in self.external.items()}))
+        """Write the store as a directory that appears only once complete."""
+        with atomic_dir(outdir) as tmp:
+            save_table(self.seq.reset_index(), tmp / "seq_features")
+            save_table(self.events.reset_index(), tmp / "events")
+            save_table(self.event_feats, tmp / "event_features")
+            save_table(self.rbp_feats, tmp / "rbp_features")
+            for k, v in self.external.items():
+                save_table(v.reset_index(), tmp / f"ext_{k}")
+            write_text(tmp / "external.json", json.dumps(
+                {k: list(v.index.names) for k, v in self.external.items()}))
 
     @classmethod
     def load(cls, outdir) -> "FeatureStore":
@@ -186,11 +193,17 @@ def featurize(events: pd.DataFrame, regions: pd.DataFrame, bank: MotifBank,
     ev = events.copy()
     if cfg.exclude_event_types:
         drop = ev["event_type"].isin(cfg.exclude_event_types)
-        if verbose and drop.any():
-            print(f"[features] excluding {int(drop.sum())} events of type "
-                  f"{sorted(set(cfg.exclude_event_types))}")
+        log_filter("features", f"events, excluding types {sorted(set(cfg.exclude_event_types))}",
+                   len(ev), int((~drop).sum()))
         ev = ev[~drop]
-    reg = regions[regions["event_id"].isin(set(ev["event_id"]))]
+    keep_ids = set(ev["event_id"])
+    reg = regions[regions["event_id"].isin(keep_ids)]
+    log_filter("features", "region rows belonging to kept events", len(regions), len(reg))
+    with_regions = set(reg["event_id"])
+    check_join(len(with_regions), len(keep_ids), "events with at least one region sequence")
+    if len(with_regions) < len(keep_ids):
+        print(f"[features] {len(keep_ids) - len(with_regions)} events have no region "
+              f"sequences; they get event-level features only")
     seq = sequence_features(reg, bank, cfg, verbose)
     return FeatureStore(seq, ev.reset_index(drop=True), event_features(ev, reg),
                         bank.rbp_descriptors())

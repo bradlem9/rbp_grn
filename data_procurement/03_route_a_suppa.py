@@ -1,25 +1,30 @@
 #!/usr/bin/env python
-"""Route A (recommended first pass): ENCODE's own RSEM transcript quantifications
--> SUPPA2 dPSI per knockdown. Downloads only small TSVs (~10 MB each), so the
-whole ENCODE knockdown compendium fits on a laptop disk.
+"""Route A: ENCODE's own RSEM transcript quantifications -> SUPPA2 dPSI per knockdown.
+Downloads only the transcript-quantification TSVs (sizes in data/encode/download_sizes.tsv
+from 02_encode_metadata.py). Heavy: run inside a Slurm job, not on a login node.
 
-Every experiment is processed uniformly on ONE annotation: the GENCODE version
-ENCODE quantified with (see data/encode/annotation_report.txt). The same GTF must
-be used for event generation here and for your study data later.
+Every experiment is processed uniformly on ONE annotation: the GENCODE release ENCODE
+quantified with (data/encode/annotation_report.txt; docs/decisions.md D2). The same GTF must
+be used for event generation here and for the study data later.
 
 Outputs:
-  data/suppa/events.ioe, events_<type>.ioe   SUPPA2 events (Component 2 input)
-  data/suppa/tpm/*.tpm, psi/*.psi            per-condition tables (controls cached)
-  data/suppa/dpsi/<ENCSR>/<ENCSR>.dpsi       knockdown vs its matched controls
-  data/labels_input/experiments.tsv          ready for `python -m edgeprior labels`
+  <out>/events.ioe, events_<type>.ioe          SUPPA2 events (Component 2 input)
+  <out>/tpm/*.tpm, psi/*.psi                   per-condition tables (controls cached)
+  <out>/dpsi/<ENCSR>/<ENCSR>.dpsi              knockdown vs its matched controls
+  <labels-dir>/experiments.tsv                 ready for `python -m edgeprior labels`
+
+Every output appears only once complete: SUPPA2 writes into a temporary name or directory
+that is renamed on success, so the resume-by-existence logic never reuses a partial file.
+A failed diffSplice job fails the run (after the other jobs finish), instead of silently
+dropping that knockdown.
 
 Usage:
-  python 03_route_a_suppa.py --gtf data/reference/gencode.v29.annotation.gtf \
-      --annotation V29 --threads 8
-Requires SUPPA2 from GitHub (the PyPI wheel lacks suppa.py); see README.
-(-gc is not used: edgeprior applies BH across events itself.)
+  python 03_route_a_suppa.py --gtf <GENCODE GTF> --annotation V29 --threads 8
+SUPPA2 comes from bioconda in the pixi environment (suppa.py on PATH).
+(-gc is not used: edgeprior applies BH across events itself; docs/decisions.md D11.)
 """
 import argparse
+import os
 import re
 import shlex
 import shutil
@@ -31,14 +36,22 @@ import numpy as np
 import pandas as pd
 
 from encode_api import download
+from edgeprior.runlog import (DataCheckError, atomic_path, check_join, log_filter,
+                              require_nonempty, run_log, write_tsv)
 
 SUPPA = [shutil.which("suppa.py") or "suppa.py"]
 
 
-def run(cmd):
+def run(cmd, expect: Path):
+    """Run a SUPPA2 command and require its expected output to exist and be non-empty:
+    SUPPA2 does not reliably exit non-zero when it fails."""
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
-        raise RuntimeError(f"{' '.join(map(str, cmd))}\n{r.stderr[-2000:]}")
+        raise RuntimeError(f"exit {r.returncode}: {shlex.join(map(str, cmd))}\n"
+                           f"{r.stderr[-2000:]}")
+    if not expect.exists() or expect.stat().st_size == 0:
+        raise RuntimeError(f"no output {expect} from: {shlex.join(map(str, cmd))}\n"
+                           f"stdout tail: {r.stdout[-1000:]}\nstderr tail: {r.stderr[-1000:]}")
     return r
 
 
@@ -60,9 +73,39 @@ def gene_ids_by_name(gtf: Path) -> dict:
 
 def write_suppa_tpm(df: pd.DataFrame, path: Path):
     """SUPPA format: header = sample names only; rows = transcript_id + values."""
-    with open(path, "w") as fh:
-        fh.write("\t".join(df.columns) + "\n")
-        df.to_csv(fh, sep="\t", header=False, float_format="%.4f")
+    with atomic_path(path) as tmp:
+        with open(tmp, "w") as fh:
+            fh.write("\t".join(df.columns) + "\n")
+            df.to_csv(fh, sep="\t", header=False, float_format="%.4f")
+
+
+def generate_events(gtf: str, out: Path) -> Path:
+    """SUPPA2 generateEvents into a temporary directory; the per-type files and the merged
+    events.ioe are moved into place only when all of them are written."""
+    ioe = out / "events.ioe"
+    if ioe.exists():
+        print(f"events: reusing {ioe}")
+        return ioe
+    tmp = out / f".events.tmp{os.getpid()}"
+    shutil.rmtree(tmp, ignore_errors=True)
+    tmp.mkdir(parents=True)
+    try:
+        run(SUPPA + ["generateEvents", "-i", gtf, "-o", str(tmp / "events"), "-f", "ioe",
+                     "-e", "SE", "SS", "MX", "RI", "FL"], expect=tmp / "events_SE_strict.ioe")
+    except BaseException:
+        shutil.rmtree(tmp)
+        raise
+    parts = sorted(tmp.glob("events_*.ioe"))
+    frames = [pd.read_csv(p, sep="\t") for p in parts]
+    for p, f in zip(parts, frames):
+        print(f"  {p.name}: {len(f)} events")
+    merged = require_nonempty(pd.concat(frames), "SUPPA2 event set")
+    for p in parts:
+        os.replace(p, out / p.name)
+    write_tsv(merged, ioe)
+    shutil.rmtree(tmp)
+    print(f"events: {len(merged)} from {len(parts)} files")
+    return ioe
 
 
 def main():
@@ -77,31 +120,53 @@ def main():
     ap.add_argument("--rbp-targets-only", action="store_true",
                     help="keep only targets annotated 'RNA binding protein' by ENCODE")
     ap.add_argument("--limit", type=int, help="process only N experiments (smoke test)")
-    ap.add_argument("--suppa", help='SUPPA command, e.g. "python /opt/SUPPA/suppa.py"')
+    ap.add_argument("--suppa", help='SUPPA command, if not suppa.py on PATH')
+    ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
     global SUPPA
     if a.suppa:
         SUPPA = shlex.split(a.suppa)
-    enc, out = Path(a.encode_dir), Path(a.out).resolve()
+    enc = Path(a.encode_dir)
+    with run_log("03_route_a_suppa", a, log_dir=a.log_dir,
+                 inputs=[a.gtf, enc / "kd_experiments.tsv", enc / "kd_files.tsv"]):
+        build(a, enc, Path(a.out).resolve())
+
+
+def build(a, enc: Path, out: Path):
     for d in ("tq", "tpm", "psi", "dpsi"):
         (out / d).mkdir(parents=True, exist_ok=True)
 
     kd = pd.read_csv(enc / "kd_experiments.tsv", sep="\t").fillna({"controls": ""})
+    n0 = len(kd)
     if a.rbp_targets_only:
         kd = kd[kd["is_rbp_target"]]
+        log_filter("03", "knockdowns of targets annotated as RNA binding protein", n0, len(kd))
+    n0 = len(kd)
     kd = kd[kd["controls"] != ""]
+    log_filter("03", "knockdowns with a listed control", n0, len(kd))
     if a.limit:
+        n0 = len(kd)
         kd = kd.head(a.limit)
+        log_filter("03", f"knockdowns within --limit {a.limit}", n0, len(kd))
+    require_nonempty(kd, "knockdown list")
+
     files = pd.read_csv(enc / "kd_files.tsv", sep="\t")
     tq = files[(files["output_type"] == "transcript quantifications")
                & (files["assembly"] == "GRCh38") & (files["genome_annotation"] == a.annotation)]
-    tq = tq.sort_values(["experiment", "bio_reps", "accession"]).drop_duplicates(["experiment", "bio_reps"])
+    log_filter("03", f"files that are GRCh38 {a.annotation} transcript quantifications",
+               len(files), len(tq))
+    n0 = len(tq)
+    tq = tq.sort_values(["experiment", "bio_reps", "accession"]).drop_duplicates(
+        ["experiment", "bio_reps"])
+    log_filter("03", "quantification files, one per experiment and replicate", n0, len(tq))
     by_exp = {e: g for e, g in tq.groupby("experiment")}
 
     # ------------------------------------------------------------ download
     need = set(kd["accession"]) | {c for cs in kd["controls"] for c in cs.split(",")}
     todo = tq[tq["experiment"].isin(need)]
-    print(f"downloading {len(todo)} transcript-quantification files ...")
+    sz = pd.to_numeric(todo["file_size"], errors="coerce").sum() / 1e9
+    print(f"downloading {len(todo)} transcript-quantification files ({sz:.2f} GB per "
+          f"ENCODE metadata; already-complete files with matching md5 are skipped)")
     with ThreadPoolExecutor(8) as pool:
         futs = [pool.submit(download, r.href, out / "tq" / f"{r.accession}.tsv", r.md5sum)
                 for r in todo.itertuples()]
@@ -119,20 +184,14 @@ def main():
             gene = t["gene_id"]
         return pd.DataFrame(cols), gene
 
-    # ------------------------------------------------------------ events
-    ioe = out / "events.ioe"
-    if not ioe.exists():
-        print("generating SUPPA2 events ...")
-        run(SUPPA + ["generateEvents", "-i", a.gtf, "-o", str(out / "events"), "-f", "ioe",
-             "-e", "SE", "SS", "MX", "RI", "FL"])
-        parts = sorted(p for p in out.glob("events_*.ioe"))
-        frames = [pd.read_csv(p, sep="\t") for p in parts]
-        pd.concat(frames).to_csv(ioe, sep="\t", index=False)
-        print(f"  {sum(len(f) for f in frames)} events from {len(parts)} files")
+    ioe = generate_events(a.gtf, out)
+    ioe_tx = set(pd.read_csv(ioe, sep="\t", usecols=["total_transcripts"])["total_transcripts"]
+                 .str.split(",").explode())
 
     # ------------------------------------------------------------ PSI per condition
     gmap = gene_ids_by_name(Path(a.gtf))
-    jobs, rows, psi_done = [], [], {}
+    jobs, rows, psi_done, skipped, no_gene = [], [], {}, [], []
+    checked_ids = False
 
     def psi_for(key, tpm_df):
         if key in psi_done:
@@ -141,8 +200,15 @@ def main():
         psi_path = out / "psi" / f"{key}.psi"
         if not psi_path.exists():
             write_suppa_tpm(tpm_df, tpm_path)
-            run(SUPPA + ["psiPerEvent", "-i", str(ioe), "-e", str(tpm_path),
-                 "-o", str(out / "psi" / key)])
+            prefix = out / "psi" / f".{key}.tmp{os.getpid()}"
+            tmp_psi = Path(f"{prefix}.psi")          # SUPPA appends .psi to -o
+            try:
+                run(SUPPA + ["psiPerEvent", "-i", str(ioe), "-e", str(tpm_path),
+                             "-o", str(prefix)], expect=tmp_psi)
+                os.replace(tmp_psi, psi_path)
+            except BaseException:
+                tmp_psi.unlink(missing_ok=True)
+                raise
         psi_done[key] = (tpm_path, psi_path)
         return psi_done[key]
 
@@ -150,23 +216,32 @@ def main():
         k = load_exp(r.accession)
         ctrl_accs = [c for c in r.controls.split(",") if c in by_exp]
         if k is None or not ctrl_accs:
-            print(f"skip {r.accession} ({r.rbp} {r.cell_line}): missing quantifications")
+            skipped.append(f"{r.accession} ({r.rbp} {r.cell_line})")
             continue
+        k_tpm, gene = k
+        if not checked_ids:
+            # quantification transcript IDs must match the annotation the events came from
+            # (same GENCODE release, versioned IDs); otherwise every PSI is NaN
+            check_join(len(ioe_tx & set(k_tpm.index)), len(ioe_tx),
+                       f"event transcripts found in ENCODE quantifications ({a.annotation})")
+            checked_ids = True
         c_parts = [load_exp(c) for c in ctrl_accs]
         c_tpm = pd.concat([p[0] for p in c_parts], axis=1)
-        k_tpm, gene = k
         ctrl_key = "CTRL_" + "_".join(sorted(ctrl_accs))
         ct_path, cp_path = psi_for(ctrl_key, c_tpm)
         kt_path, kp_path = psi_for(r.accession, k_tpm)
-        # SUPPA merges every *.dpsi.temp.* file in the output directory (and uses the
-        # CWD for relative paths), so each job gets its own absolute directory.
-        dpsi = (out / "dpsi" / r.accession).resolve() / r.accession
-        dpsi.parent.mkdir(parents=True, exist_ok=True)
-        jobs.append((SUPPA + ["diffSplice", "-m", "empirical", "-i", str(ioe),
+        # SUPPA merges every *.dpsi.temp.* file in its output directory and resolves
+        # relative paths against the CWD, so each job runs in its own fresh absolute
+        # temporary directory, renamed to dpsi/<ENCSR>/ only when the job succeeds.
+        final_dir = out / "dpsi" / r.accession
+        jobs.append((r.accession, final_dir,
+                     ["diffSplice", "-m", "empirical", "-i", str(ioe),
                       "-p", str(cp_path), str(kp_path), "-e", str(ct_path), str(kt_path),
-                      "-th", str(a.tpm_threshold), "-o", str(dpsi)], dpsi))
+                      "-th", str(a.tpm_threshold)]))
         # knockdown efficiency = fractional depletion of the target's mRNA
         gids = set(gmap.get(r.rbp, []))
+        if not gids:
+            no_gene.append(r.rbp)
         tx = gene[gene.isin(gids)].index
         kd_m = k_tpm.reindex(tx).sum().mean()
         ct_m = c_tpm.reindex(tx).sum().mean()
@@ -176,29 +251,58 @@ def main():
                      # CRISPR KOs often keep mRNA (frameshift) -> mRNA is a poor proxy there
                      "kd_efficiency": depl if r.method == "shRNA" else np.nan,
                      "format": "suppa", "kd_is_cond2": 1,
-                     "path": str((dpsi.with_suffix(".dpsi")).resolve()),
+                     "path": str(final_dir / f"{r.accession}.dpsi"),
                      "controls": ",".join(ctrl_accs), "n_kd_reps": k_tpm.shape[1],
                      "n_ctrl_reps": c_tpm.shape[1]})
+    log_filter("03", "knockdowns with GRCh38 quantifications for KD and >=1 control",
+               len(kd), len(kd) - len(skipped))
+    if skipped:
+        print(f"  skipped (missing quantifications): {skipped[:20]}"
+              + (" ..." if len(skipped) > 20 else ""))
+    if no_gene:
+        print(f"WARNING {len(no_gene)} knockdown targets not found by gene_name in the GTF; "
+              f"their knockdown efficiency is unknown and they pass the efficiency filter: "
+              f"{sorted(set(no_gene))[:20]}")
+    require_nonempty(pd.DataFrame(rows), "knockdowns ready for diffSplice")
 
-    print(f"running diffSplice for {len(jobs)} knockdowns on {a.threads} workers ...")
+    def diffsplice(acc, final_dir, args):
+        tmp_dir = final_dir.parent / f".{acc}.tmp{os.getpid()}"
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        tmp_dir.mkdir()
+        try:
+            run(SUPPA + args + ["-o", str(tmp_dir / acc)], expect=tmp_dir / f"{acc}.dpsi")
+            for leftover in tmp_dir.glob("*.temp.*"):
+                leftover.unlink()
+            if final_dir.exists():
+                shutil.rmtree(final_dir)
+            os.replace(tmp_dir, final_dir)
+        except BaseException:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+            raise
+
+    todo_jobs = [j for j in jobs if not (j[1] / f"{j[0]}.dpsi").exists()]
+    print(f"diffSplice: {len(jobs) - len(todo_jobs)} already complete, running "
+          f"{len(todo_jobs)} on {a.threads} workers")
+    failed = []
     with ThreadPoolExecutor(a.threads) as pool:
-        futs = {pool.submit(run, cmd): p for cmd, p in jobs if not p.with_suffix(".dpsi").exists()}
+        futs = {pool.submit(diffsplice, *j): j[0] for j in todo_jobs}
         for i, f in enumerate(as_completed(futs), 1):
             try:
                 f.result()
-            except RuntimeError as e:
-                print(f"  diffSplice failed for {futs[f].name}: {e}")
+            except RuntimeError as e:          # collected and re-raised below
+                failed.append(futs[f])
+                print(f"  diffSplice FAILED for {futs[f]}: {e}")
             if i % 25 == 0:
                 print(f"  {i}/{len(futs)} done")
+    if failed:
+        raise DataCheckError(f"diffSplice failed for {len(failed)} knockdowns: {failed[:20]}. "
+                             f"Completed ones are kept; rerun to retry the failed ones.")
 
-    Path(a.labels_dir).mkdir(parents=True, exist_ok=True)
-    ex = pd.DataFrame(rows)
-    ex = ex[ex["path"].map(lambda p: Path(p).exists())]
-    ex.to_csv(Path(a.labels_dir) / "experiments.tsv", sep="\t", index=False)
-    print(f"wrote {len(ex)} experiments -> {a.labels_dir}/experiments.tsv")
-    print("NEXT: check the dPSI sign on a known event (see README), then run\n"
-          "  python -m edgeprior labels --experiments data/labels_input/experiments.tsv "
-          "--out data/labels.tsv")
+    write_tsv(pd.DataFrame(rows), Path(a.labels_dir) / "experiments.tsv")
+    print(f"wrote {len(rows)} experiments -> {a.labels_dir}/experiments.tsv")
+    print("NEXT: check the dPSI sign on known events (03b_check_dpsi_sign.py), then run\n"
+          "  python -m edgeprior labels --experiments <labels-dir>/experiments.tsv "
+          "--out <labels.tsv>")
 
 
 if __name__ == "__main__":

@@ -86,6 +86,11 @@ published RNA maps lies within a few hundred nucleotides of the splice sites.
 - RBNS PWMs are built from each RBP's top 10 enriched 5-mers aligned to the best one and
   weighted by R − 1. This is a simple heuristic, not a published method; consensus
   sequences must be checked against known motifs before use.
+- **Known weakness (found 2026-12-08, open):** the builder accepts any k-mer with R > 1, so
+  an RBNS table with no real enrichment (all R ≈ 1.01 in a synthetic test) still yields a
+  confident-looking PWM. Proposed fix, not applied: require the top k-mer's enrichment to
+  exceed a minimum (for example R ≥ 1.5, a value to be chosen) and drop the RBP's RBNS motif
+  otherwise. Until decided, check every RBNS consensus by hand.
 
 ### D11. SUPPA2 differential splicing: empirical method, transcript TPM threshold 1.0, no gene-level correction — awaiting sign-off
 
@@ -163,6 +168,24 @@ targets. The final combination rule is an open question in the planning document
 ### D23. Usage filters: gene mean TPM ≥ 1, isoform mean usage ≥ 0.05, at least 2 expressed isoforms, usage variance ≥ 1e-4 — awaiting sign-off
 
 Heuristic filters to remove unstable usage ratios at low counts.
+
+## Data-integrity checks
+
+### D27. Near-zero overlap: a join that matches under 50% of the expected rows fails — awaiting sign-off
+
+The project rules treat zero or near-zero overlap after a join, intersect or merge as a
+failure. "Near-zero" needs a number; 50% is used (`edgeprior.runlog.MIN_JOIN_FRACTION`).
+It applies where nearly everything should match: knockdown events to the event table,
+event priors to isoforms, regulon members to the usage matrix, quantified transcripts to the
+annotation, and events to genome contigs. Joins that legitimately cover a subset (eCLIP
+exists for about 150 RBPs, DeepRiPe for its own RBP panel) are checked on the shared key
+instead (for example, event IDs), not on RBP coverage. A lower value tolerates more ID
+mismatch silently; a higher one may fail on real annotation differences.
+
+Joins where partial overlap is the expected biological outcome fail only at zero overlap,
+and their matched fraction is logged for review: regulon members present in the study's
+usage data (a tissue expresses only part of each regulon) and GRN regulators or targets
+present in the priors (GRNBoost2 targets include isoforms without events).
 
 ## Infrastructure
 

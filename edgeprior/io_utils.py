@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from .runlog import atomic_path
+
 
 def _has_parquet() -> bool:
     try:
@@ -15,15 +17,17 @@ def _has_parquet() -> bool:
 
 
 def save_table(df: pd.DataFrame, stem: Path) -> Path:
-    """Write df to `stem` + (.parquet | .tsv.gz). Returns the path written."""
+    """Write df to `stem` + (.parquet | .tsv.gz), only if the write completes.
+    Returns the path written."""
     stem = Path(stem)
-    stem.parent.mkdir(parents=True, exist_ok=True)
     if _has_parquet():
         p = stem.with_suffix(".parquet")
-        df.to_parquet(p)
+        with atomic_path(p) as tmp:
+            df.to_parquet(tmp)
     else:
         p = Path(str(stem) + ".tsv.gz")
-        df.to_csv(p, sep="\t")
+        with atomic_path(p) as tmp:
+            df.to_csv(tmp, sep="\t")
     return p
 
 

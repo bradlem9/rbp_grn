@@ -9,22 +9,35 @@ from .config import Config
 from .evaluate import classification_metrics
 from .features import FeatureStore, all_pairs, build_pair_matrix, pair_meta
 from .model import EdgePriorModel, load_bundle, save_bundle
+from .runlog import DataCheckError, check_join, log_filter, require_nonempty
+
+
+def event_type_of(event_id) -> str | None:
+    """Event type from a SUPPA2-style id ("gene;SE:chr:..."); None if not that format."""
+    parts = str(event_id).split(";", 1)
+    return parts[1].split(":", 1)[0] if len(parts) == 2 and ":" in parts[1] else None
 
 
 def training_table(store: FeatureStore, labels: pd.DataFrame, verbose: bool = True):
     lab = labels[labels["label"].notna()].copy()
+    log_filter("train", "label rows with a positive or negative label", len(labels), len(lab))
+    # Labels for event types the event table does not build (e.g. SUPPA2 AF/AL events) are
+    # expected not to match; count them separately so they don't mask a real ID mismatch.
+    built = set(store.events["event_type"])
+    etype = lab["event_id"].map(event_type_of)
+    buildable = etype.isna() | etype.isin(built)
+    log_filter("train", f"labeled rows of event types in the event table {sorted(built)}",
+               len(lab), int(buildable.sum()))
+    lab = lab[buildable]
     n0 = len(lab)
     lab = lab[lab["event_id"].isin(set(store.event_ids))].reset_index(drop=True)
+    check_join(len(lab), n0, "labeled (RBP, event) rows matching featurized events")
     if verbose:
-        print(f"[train] {len(lab)}/{n0} labeled rows match featurized events "
-              f"({lab['label'].sum():.0f} positives)")
+        print(f"[train] {len(lab)} labeled rows used ({lab['label'].sum():.0f} positives)")
         missing = sorted(set(lab["rbp"]) - set(store.rbps))
         if missing:
             print(f"[train] {len(missing)} labeled RBPs have no motif (sequence features "
                   f"NaN; only external/event features inform them): {missing[:10]}")
-    if len(lab) == 0:
-        raise ValueError("no labeled rows overlap the featurized events; check event_id "
-                         "formats match between knockdown results and the event table")
     X = build_pair_matrix(store, lab[["rbp", "event_id"]])
     meta = pair_meta(store, lab[["rbp", "event_id"]])
     meta["cell_line"] = lab["cell_line"].to_numpy()
@@ -90,7 +103,13 @@ def predict(model_dir, store: FeatureStore, cfg: Config, labels: pd.DataFrame | 
             verbose: bool = True) -> pd.DataFrame:
     prior, direction, meta = load_bundle(model_dir)
     heldout, trained = set(meta["heldout_rbps"]), set(meta["training_rbps"])
+    if rbps is not None:
+        unknown = sorted(set(rbps) - set(store.rbps))
+        if unknown:
+            raise DataCheckError(f"{len(unknown)} requested RBPs have no motif features in "
+                                 f"the feature store: {unknown[:10]}")
     rbps = list(rbps) if rbps is not None else store.rbps
+    n_pairs = 0
     out = []
     for r in rbps:                                    # chunk by RBP to bound memory
         pairs = all_pairs(store, [r])
@@ -106,8 +125,10 @@ def predict(model_dir, store: FeatureStore, cfg: Config, labels: pd.DataFrame | 
         m["direct_binding"] = direct.to_numpy()
         m["has_training_data"] = r in trained
         m["heldout_rbp"] = r in heldout
+        n_pairs += len(m)
         out.append(m[m["prior"] >= min_prior_out])
-    pred = pd.concat(out, ignore_index=True)
+    pred = require_nonempty(pd.concat(out, ignore_index=True), "prediction table")
+    log_filter("predict", f"(RBP, event) pairs with prior >= {min_prior_out}", n_pairs, len(pred))
     if labels is not None:
         pred = pred.merge(observed_summary(labels), on=["rbp", "event_id"], how="left")
     if verbose:
