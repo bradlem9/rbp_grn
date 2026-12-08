@@ -108,3 +108,16 @@ def test_event_tables_fail_on_contig_name_mismatch(route_a, tmp_path):
                        capture_output=True, text=True)
     assert r.returncode != 0 and "no contig names shared" in r.stdout + r.stderr
     assert not (tmp_path / "out").exists()
+
+
+def test_download_only_needs_no_gtf_and_stops_before_suppa(tmp_path):
+    make_route_a(tmp_path)
+    (tmp_path / "data/suppa/tq").rename(tmp_path / "quant")   # pre-downloaded, md5 unknown
+    out = _run([DP / "03_route_a_suppa.py", "--download-only", "--annotation", "V29",
+                "--tq-dir", "quant"], tmp_path)
+    assert "download-only: 4 quantification files complete" in out
+    assert not (tmp_path / "data/suppa/psi").exists()
+    assert list((tmp_path / "logs").glob("03_route_a_download_*.log"))
+    r = subprocess.run([sys.executable, DP / "03_route_a_suppa.py", "--annotation", "V29"],
+                       cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode != 0 and "--gtf is required" in r.stderr
