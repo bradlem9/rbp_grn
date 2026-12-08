@@ -19,6 +19,7 @@ from pathlib import Path
 import pandas as pd
 
 from .config import Config
+from .runlog import run_log, write_text, write_tsv
 
 
 def _cfg(path):
@@ -44,7 +45,7 @@ def cmd_labels(a):
     cfg = _cfg(a.config)
     ex = pd.read_csv(a.experiments, sep="\t")
     lab = build_labels(ex, cfg.labels, base_dir=Path(a.experiments).parent)
-    lab.to_csv(a.out, sep="\t", index=False)
+    write_tsv(lab, a.out)
 
 
 def cmd_featurize(a):
@@ -78,16 +79,18 @@ def cmd_evaluate(a):
     lab = pd.read_csv(a.labels, sep="\t")
     X, y, meta = training_table(store, lab)
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
     for scheme in a.scheme:
         fm, oof = cross_validate(X, y, meta, cfg.model, scheme, a.n_splits,
                                  extra_baselines=a.baseline, drop_features=a.drop)
-        fm.to_csv(out / f"cv_{scheme}_folds.tsv", sep="\t", index=False)
-        oof.to_csv(out / f"cv_{scheme}_oof.tsv", sep="\t", index=False)
-        summarize(fm).to_csv(out / f"cv_{scheme}_summary.tsv", sep="\t")
-        if len(oof):
-            calibration_table(oof["y"], oof["p_edge_prior"]).to_csv(
-                out / f"cv_{scheme}_calibration.tsv", sep="\t", index=False)
+        if len(oof) == 0:
+            print(f"[evaluate] WARNING scheme '{scheme}' produced no usable test folds "
+                  f"(e.g. a single cell line for cell_line splits); no files written for it")
+            continue
+        write_tsv(fm, out / f"cv_{scheme}_folds.tsv")
+        write_tsv(oof, out / f"cv_{scheme}_oof.tsv")
+        write_tsv(summarize(fm), out / f"cv_{scheme}_summary.tsv", index=True)
+        write_tsv(calibration_table(oof["y"], oof["p_edge_prior"]),
+                  out / f"cv_{scheme}_calibration.tsv")
         print(summarize(fm).filter(like="auprc").round(3).to_string())
 
 
@@ -112,10 +115,10 @@ def cmd_predict(a):
     lab = pd.read_csv(a.labels, sep="\t") if a.labels else None
     rbps = read_list(a.rbps) if a.rbps else None
     pred = predict(a.model, store, cfg, lab, rbps, a.binding_col, a.min_prior)
-    pred.to_csv(a.out, sep="\t", index=False)
+    write_tsv(pred, a.out)
     rep = heldout_report(pred) if lab is not None else {}
     if rep:
-        Path(a.out).with_suffix(".heldout.json").write_text(json.dumps(rep, indent=2))
+        write_text(Path(a.out).with_suffix(".heldout.json"), json.dumps(rep, indent=2))
         print("[predict] held-out RBP AUPRC:", round(rep["all_heldout"].get("auprc", float("nan")), 3))
 
 
@@ -125,22 +128,22 @@ def cmd_regulons(a):
     pred = pd.read_csv(a.priors, sep="\t")
     iso = pd.read_csv(a.isoform_map, sep="\t")
     ip = event_priors_to_isoforms(pred, iso, agg=a.agg)
-    ip.to_csv(Path(a.out) / "isoform_priors.tsv", sep="\t", index=False)
+    write_tsv(ip, Path(a.out) / "isoform_priors.tsv")
     score = "prior"
     if a.grn_edges:
         ann = annotate_with_coexpression(ip, pd.read_csv(a.grn_edges, sep="\t"),
                                          a.threshold, a.top_frac)
-        ann.to_csv(Path(a.out) / "edges_annotated.tsv", sep="\t", index=False)
+        write_tsv(ann, Path(a.out) / "edges_annotated.tsv")
     reg = build_regulons(ip, a.threshold, a.min_size, a.max_size, score_col=score)
-    reg.to_csv(Path(a.out) / "regulons.tsv", sep="\t", index=False)
+    write_tsv(reg, Path(a.out) / "regulons.tsv")
     print(f"[regulons] {reg['rbp'].nunique()} regulons, {len(reg)} members")
     if a.usage:
         usage = pd.read_csv(a.usage, sep="\t", index_col=0)
         expr = pd.read_csv(a.iso_expr, sep="\t", index_col=0) if a.iso_expr else None
         iso_gene = iso.drop_duplicates("isoform_id").set_index("isoform_id")["gene_id"]
-        res = regulon_activity(usage, reg, expr, iso_gene, n_perm=a.n_perm)
+        res = regulon_activity(usage, reg, expr, iso_gene, n_perm=a.n_perm, seed=a.seed)
         for k, v in res.items():
-            v.to_csv(Path(a.out) / f"activity_{k}.tsv", sep="\t")
+            write_tsv(v, Path(a.out) / f"activity_{k}.tsv", index=k not in ("summary", "params"))
         print(f"[regulons] activity for {res['activity'].shape[1]} RBPs x "
               f"{res['activity'].shape[0]} samples")
 
@@ -173,9 +176,30 @@ def cmd_demo(a):
     run_demo(a.out, seed=a.seed)
 
 
+_INPUT_ARGS = ("config", "experiments", "events", "regions", "meme", "motif_map",
+               "cisbp_dir", "cisbp_info", "rbps", "external", "features", "labels",
+               "heldout_rbps", "model", "priors", "isoform_map", "grn_edges", "usage",
+               "iso_expr", "eval_dir", "heldout_json", "regulon_dir", "metadata",
+               "rbp_expr", "embedding")
+
+
+def _input_paths(a) -> list:
+    """Every file or directory argument of the command, for the run log."""
+    out = []
+    for k in _INPUT_ARGS:
+        v = getattr(a, k, None)
+        for item in (v if isinstance(v, list) else [v]):
+            if item:
+                out.append(str(item).split("=", 1)[-1] if k in ("external", "eval_dir")
+                           else item)
+    return out
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="edgeprior", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--log-dir", default="logs",
+                   help="where to write the run log (<step>_<YYYYmmdd-HHMMSS>.log)")
     sub = p.add_subparsers(dest="cmd", required=True)
 
     s = sub.add_parser("labels"); s.set_defaults(fn=cmd_labels)
@@ -222,6 +246,7 @@ def main(argv=None):
     s.add_argument("--usage", help="samples x isoforms usage TSV (first col = sample)")
     s.add_argument("--iso-expr", help="samples x isoforms TPM TSV, for null matching")
     s.add_argument("--n-perm", type=int, default=200)
+    s.add_argument("--seed", type=int, default=0, help="seed for the permutation null")
     s.add_argument("--out", required=True)
 
     s = sub.add_parser("plot-eval", help="figures from `evaluate` (and train/predict) outputs")
@@ -253,9 +278,9 @@ def main(argv=None):
     s.add_argument("--out", default="demo_out"); s.add_argument("--seed", type=int, default=0)
 
     a = p.parse_args(argv)
-    if getattr(a, "out", None) and a.cmd in ("regulons",):
-        Path(a.out).mkdir(parents=True, exist_ok=True)
-    a.fn(a)
+    with run_log(f"edgeprior_{a.cmd.replace('-', '_')}", a, inputs=_input_paths(a),
+                 log_dir=a.log_dir):
+        a.fn(a)
 
 
 if __name__ == "__main__":
