@@ -185,10 +185,14 @@ def make_synthetic(outdir, seed: int = 0, n_genes: int = 300, n_rbps: int = 30,
 
 
 def run_demo(outdir="demo_out", seed: int = 0) -> dict:
-    from .cli import main as cli
+    from .cli import main as _cli
     from .config import Config
     out = Path(outdir)
     inp = out / "inputs"
+
+    def cli(argv):                      # every step logs to <outdir>/logs/
+        _cli(["--log-dir", str(out / "logs")] + list(argv))
+
     info = make_synthetic(inp, seed)
     print(f"[demo] synthetic data: {info['n_events']} events, {len(info['rbps'])} RBPs "
           f"({len(info['kd_rbps'])} with knockdowns), {info['n_true_edges']} true edges")
