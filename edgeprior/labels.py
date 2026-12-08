@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from .config import LabelConfig
+from .runlog import DataCheckError, log_filter
 
 
 def _bh(p: np.ndarray) -> np.ndarray:
@@ -75,7 +76,11 @@ def load_rmats_se(path, kd_is_sample1: bool = True,
     out = pd.DataFrame({"event_id": ev, "dpsi": dpsi,
                         "fdr": df["FDR"].astype(float).to_numpy(),
                         "testable": testable})
-    return (out.sort_values("fdr").drop_duplicates("event_id").reset_index(drop=True))
+    # rMATS can report the same exon triplet more than once (e.g. from overlapping genes);
+    # keep the most significant row per event and say how many were collapsed
+    dedup = out.sort_values("fdr").drop_duplicates("event_id").reset_index(drop=True)
+    log_filter("labels", f"{Path(path).name}: rMATS rows, one per event", len(out), len(dedup))
+    return dedup
 
 
 def load_suppa_dpsi(path, kd_is_cond2: bool = True) -> pd.DataFrame:
@@ -122,11 +127,13 @@ def build_labels(experiments: pd.DataFrame, cfg: LabelConfig,
     positive experiments (else over all testable ones)."""
     base_dir = Path(base_dir) if base_dir else Path(".")
     frames = []
+    n_qc_fail = 0
     for _, ex in experiments.iterrows():
         eff = ex.get("kd_efficiency", np.nan)
         if pd.notna(eff) and float(eff) < cfg.min_kd_efficiency:
-            if verbose:
-                print(f"[labels] skip {ex['experiment_id']}: kd_efficiency={eff:.2f}")
+            n_qc_fail += 1
+            print(f"[labels] skip {ex['experiment_id']} ({ex.get('rbp')}): "
+                  f"kd_efficiency={float(eff):.2f} < {cfg.min_kd_efficiency}")
             continue
         path = Path(ex["path"])
         if not path.is_absolute():
@@ -142,12 +149,24 @@ def build_labels(experiments: pd.DataFrame, cfg: LabelConfig,
             d = load_generic(path)
         else:
             raise ValueError(f"unknown format {fmt!r} for {ex['experiment_id']}")
+        if len(d) == 0:
+            raise DataCheckError(f"{ex['experiment_id']}: result file {path} has no events")
         d["label"] = assign_labels(d, cfg)
+        n_test = int(d["testable"].sum())
+        n_pos, n_neg = int((d["label"] == 1).sum()), int((d["label"] == 0).sum())
+        print(f"[labels] {ex['experiment_id']} ({ex.get('rbp')}, {ex.get('cell_line')}): "
+              f"{len(d)} events, {n_test} testable, {n_pos} positive, {n_neg} negative, "
+              f"{len(d) - n_pos - n_neg} unlabeled")
+        if n_test == 0:
+            print(f"[labels] WARNING {ex['experiment_id']}: no testable events; it "
+                  f"contributes no labels (check the quantification or rMATS run)")
         for c in ("experiment_id", "rbp", "cell_line", "method"):
             d[c] = ex.get(c, np.nan)
         frames.append(d)
+    log_filter("labels", "experiments, knockdown-efficiency QC", len(experiments),
+               len(experiments) - n_qc_fail)
     if not frames:
-        raise ValueError("no knockdown experiments passed QC")
+        raise DataCheckError("no knockdown experiments passed QC")
     allx = pd.concat(frames, ignore_index=True)
 
     keys = ["rbp", "event_id", "cell_line"]
