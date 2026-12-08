@@ -38,6 +38,13 @@ study_n_per_group: 6
 study_stratify_by: sex
 study_seed: 20261208
 
+# --- pipeline branches (main.nf)
+# Study RNA-seq: FASTQ download, Salmon, library-type check.
+run_study: true
+# ENCODE knockdowns, route A (SUPPA2). Needs one-off steps 2 and 5 (ENCODE metadata and
+# quantifications) first; switch on once <data_dir>/encode/quantifications/ is complete.
+run_knockdown: false
+
 # --- literature, downloaded by hand (docs/datasets.md)
 # Full path of Van Nostrand et al. 2020 Supplementary Data 1 (.xlsx), e.g.
 # /home/bradlem9/isilon/src/rbp_grn/data/literature/<file name>.xlsx

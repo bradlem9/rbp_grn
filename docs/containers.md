@@ -13,6 +13,8 @@ project directory. Running the pipeline needs no account with any container serv
 | SALMON_INDEX | Seqera community image for bioconda `salmon=2.11.0`, as pinned by the nf-core module (`modules/nf-core/salmon/index/main.nf`) |
 | SALMON_QUANT | same as SALMON_INDEX |
 | CHECK_LIBTYPE | `rbp-grn-python` |
+| SUPPA_GENERATEEVENTS, SUPPA_PSIPEREVENT, SUPPA_DIFFSPLICE | `rbp-grn-python` (overrides the nf-core modules' image; see `modules/nf-core/README.md`) |
+| ROUTE_A_PREPARE, COLLECT_EXPERIMENTS, DPSI_SIGN_CHECK | `rbp-grn-python` |
 
 ## Images published for this pipeline
 
@@ -26,7 +28,7 @@ name; a run stops before any task if a needed name is missing.
 
 | Name | Contents | Used by | Image |
 |-|-|-|-|
-| `rbp-grn-python` | Python 3.12.16, SUPPA2 2.4, curl and the edgeprior dependencies (`pixi.lock`, environment `default`) | FETCH_FASTQ, CHECK_LIBTYPE | not published yet |
+| `rbp-grn-python` | Python 3.12.16, SUPPA2 2.4, curl and the edgeprior dependencies (`pixi.lock`, environment `default`) | every process except SALMON_INDEX and SALMON_QUANT | not published yet |
 
 The recipe each image was built from is in `.singularity/recipes/<name>.def`.
 
