@@ -23,6 +23,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import GroupShuffleSplit
 
 from .config import ModelConfig
+from .runlog import atomic_dir, atomic_path, write_text
 
 
 def _lightgbm_available() -> bool:
@@ -144,7 +145,8 @@ class EdgePriorModel:
         return pd.DataFrame(vals, index=Xa.index, columns=self.feature_names_)
 
     def save(self, path) -> None:
-        joblib.dump(self, path)
+        with atomic_path(path) as tmp:
+            joblib.dump(self, tmp)
 
     @staticmethod
     def load(path) -> "EdgePriorModel":
@@ -158,12 +160,13 @@ def _logit(p: np.ndarray, eps: float = 1e-6) -> np.ndarray:
 
 def save_bundle(outdir, prior: EdgePriorModel, direction: EdgePriorModel | None,
                 meta: dict) -> None:
-    outdir = Path(outdir)
-    outdir.mkdir(parents=True, exist_ok=True)
-    prior.save(outdir / "edge_prior.joblib")
-    if direction is not None:
-        direction.save(outdir / "direction.joblib")
-    (outdir / "training_summary.json").write_text(json.dumps(meta, indent=2, default=str))
+    """Write the bundle as a directory that appears only once all files are written, so
+    a prediction step can never load a new prior with a stale summary or vice versa."""
+    with atomic_dir(outdir) as tmp:
+        prior.save(tmp / "edge_prior.joblib")
+        if direction is not None:
+            direction.save(tmp / "direction.joblib")
+        write_text(tmp / "training_summary.json", json.dumps(meta, indent=2, default=str))
 
 
 def load_bundle(outdir):
