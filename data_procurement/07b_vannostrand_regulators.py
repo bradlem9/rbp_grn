@@ -32,6 +32,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from edgeprior.runlog import DataCheckError, check_join, log_filter, run_log, write_text, write_tsv
+
 
 def read_sd1(path, sheet=0) -> pd.DataFrame:
     raw = pd.read_excel(path, sheet_name=sheet, header=None)
@@ -43,7 +45,9 @@ def read_sd1(path, sheet=0) -> pd.DataFrame:
         names.append(f"{t}:{str(s).strip()}" if pd.notna(s) else t)
     df = raw.iloc[2:].copy()
     df.columns = names
+    n0 = len(df)
     df = df.dropna(subset=["RBP name"]).reset_index(drop=True)
+    log_filter("07b", "Supplementary Data 1 rows with an RBP name", n0, len(df))
     flag_cols = [c for c in df.columns if ":" in c]
     df[flag_cols] = df[flag_cols].apply(pd.to_numeric, errors="coerce").fillna(0).astype(int)
     df["GeneID"] = df["GeneID"].astype(str).str.split(".").str[0]
@@ -96,26 +100,47 @@ def main():
     ap.add_argument("--require-knockdown", action="store_true")
     ap.add_argument("--no-go", action="store_true")
     ap.add_argument("--out", default="data/rbp_lists")
+    ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
+    with run_log("07b_vannostrand_regulators", a, log_dir=a.log_dir,
+                 inputs=[a.xlsx, a.gtf, a.go_list, a.kd] + list(a.meme)):
+        build(a)
 
+
+def build(a):
+    out = Path(a.out)
     sd1 = read_sd1(a.xlsx, int(a.sheet) if str(a.sheet).isdigit() else a.sheet)
-    sd1.to_csv(out / "vannostrand_sd1_parsed.tsv", sep="\t", index=False)
+    write_tsv(sd1, out / "vannostrand_sd1_parsed.tsv")
     fcols = [c for c in sd1.columns if c.startswith("Functions:")]
     ecols = [c for c in sd1.columns if c.startswith("Experiments:")]
     print(f"{len(sd1)} RBPs; function categories: {[c.split(':', 1)[1] for c in fcols]}")
     sr, sp = "Functions:Splicing regulation", "Functions:Spliceosome"
     for c in (sr, sp):
         if c not in sd1:
-            raise SystemExit(f"column {c!r} not found; available: {fcols}")
+            raise DataCheckError(f"column {c!r} not found; available: {fcols}")
 
     gname = gtf_gene_names(a.gtf) if a.gtf else {}
+    if a.gtf:
+        # paper Ensembl IDs (version stripped) must resolve in the project GTF for symbol
+        # reconciliation to work
+        check_join(int(sd1["GeneID"].isin(set(gname)).sum()), len(sd1),
+                   "Supplementary Data 1 gene IDs found in the GTF")
+    else:
+        print("WARNING no --gtf: symbols are not reconciled through gene IDs")
     motif = meme_rbps(a.meme)
-    go = set() if a.no_go else read_set(a.go_list)
-    kd_names = set(pd.read_csv(a.kd, sep="\t")["rbp"]) if Path(a.kd).exists() else set()
     if not motif:
-        print("WARNING: no motif files found; run 05_motifs.py first (has_motif will be False)")
+        raise DataCheckError("no motif files found; run 05_motifs.py first")
+    if a.no_go:
+        go = set()
+    elif Path(a.go_list).exists():
+        go = read_set(a.go_list)
+    else:
+        raise DataCheckError(f"{a.go_list} not found; run 07_splicing_rbps.py or pass --no-go")
+    if Path(a.kd).exists():
+        kd_names = set(pd.read_csv(a.kd, sep="\t")["rbp"])
+    else:
+        kd_names = set()
+        print(f"WARNING {a.kd} not found: has_encode_kd will be False for every RBP")
 
     vn_ids = set(sd1["GeneID"])
     tab = pd.DataFrame({"rbp_vn": sd1["RBP name"], "gene_id": sd1["GeneID"],
@@ -165,9 +190,11 @@ def main():
     tab["decision"] = [reason(r, g, c) for (_, r), g, c in zip(tab.iterrows(), regulator, core_only)]
     tab["source"] = (tab["vn_splicing_regulation"].map({1: "VN"}).fillna("")
                      + tab["in_go"].map({True: "+GO"}).fillna("")).str.strip("+")
-    tab.to_csv(out / "rbp_regulator_table.tsv", sep="\t", index=False)
+    write_tsv(tab, out / "rbp_regulator_table.tsv")
     final = sorted(tab.loc[tab["decision"] == "included", "motif_name"].unique())
-    (out / "splicing_rbps_final.txt").write_text("\n".join(final) + "\n")
+    if not final:
+        raise DataCheckError("no RBP passed the regulator rule; see rbp_regulator_table.tsv")
+    write_text(out / "splicing_rbps_final.txt", "\n".join(final) + "\n")
 
     print("\nDecision counts:")
     print(tab["decision"].value_counts().to_string())
