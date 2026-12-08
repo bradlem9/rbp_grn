@@ -10,10 +10,11 @@ AlterNet fork; its outputs are plain TSVs that the RBP layer (Component 1) can c
 ## Status
 
 This repository is being brought in line with the lab's workflow rules. The Nextflow
-pipeline (`main.nf`) currently covers the study RNA-seq: FASTQ download, Salmon
-quantification and a library-type check (see "Pipeline" below). The knockdown branch
-(SUPPA2, event tables, edge-prior model) is not in it yet; until it is, run those steps as a
-Slurm job, not on a login node. Scientific defaults and
+pipeline (`main.nf`) covers the study RNA-seq (FASTQ download, Salmon quantification, a
+library-type check) and route A of the knockdown branch (SUPPA2 events, PSI and dPSI per
+ENCODE knockdown, dPSI sign check); see "Pipeline" below. Event tables, features, training,
+prediction and regulons are not in it yet; until they are, run those steps as a Slurm job,
+not on a login node. Scientific defaults and
 their sign-off status are listed in `docs/decisions.md`; datasets and storage layout in
 `docs/datasets.md`.
 
@@ -89,8 +90,10 @@ regulons) will run in the Nextflow pipeline. Until it exists, the scripts in
 
 ## Pipeline
 
-`main.nf` (Nextflow 25.10.2) runs the study RNA-seq for the samples in
-`<rnaseq_dir>/samplesheet_<study_batch>.csv`:
+`main.nf` (Nextflow 25.10.2) has two branches, switched by `run_study` and
+`run_knockdown` in `conf/params.cluster.yaml`.
+
+The **study** branch runs the samples in `<rnaseq_dir>/samplesheet_<study_batch>.csv`:
 
 | Process | Per | Does | Container |
 | - | - | - | - |
@@ -99,8 +102,26 @@ regulons) will run in the Nextflow pipeline. Until it exists, the scripts in
 | `SALMON_QUANT` | sample | `--libType A --numGibbsSamples 20 --seqBias --gcBias` (nf-core module) | nf-core's Salmon 2.11.0 image |
 | `CHECK_LIBTYPE` | run | tabulates detected library type and mapping rate; fails if samples disagree, contradict the samplesheet, or map below `min_percent_mapped` | `rbp-grn-python` |
 
-Run it from the project directory on BeeGFS, after `pixi run study-samplesheet` and the
-reference download (one-off steps 4 and 10):
+The **knockdown** branch (route A) runs every ENCODE knockdown in
+`<data_dir>/encode/kd_experiments.tsv` that has a control, on the GENCODE release
+ENCODE quantified with:
+
+| Process | Per | Does | Container |
+| - | - | - | - |
+| `SUPPA_GENERATEEVENTS` | run | SE, SS, MX, RI and FL events from the GTF (nf-core module) | `rbp-grn-python` |
+| `ROUTE_A_PREPARE` | run | merges the events, checks transcript IDs against the ENCODE quantifications, writes one TPM table per knockdown and per control set, and the knockdown efficiency (`03_route_a_suppa.py --prepare-only`) | `rbp-grn-python` |
+| `SUPPA_PSIPEREVENT` | condition | PSI per event (nf-core module) | `rbp-grn-python` |
+| `SUPPA_DIFFSPLICE` | knockdown | empirical dPSI, control as condition 1 and knockdown as condition 2, `--tpm-threshold 1` (nf-core module) | `rbp-grn-python` |
+| `COLLECT_EXPERIMENTS` | run | `experiments.tsv`; fails if any knockdown has no or an empty result | `rbp-grn-python` |
+| `DPSI_SIGN_CHECK` | run | confirms dPSI = knockdown − control for every knockdown (`03b_check_dpsi_sign.py --n 0`) | `rbp-grn-python` |
+
+Its outputs go to `<publish_dir>/results/knockdown/route_a/`: `events.ioe`, `plan.tsv`,
+`experiments.tsv` with `dpsi/<ENCSR>.dpsi` next to it (ready for `python -m edgeprior
+labels --experiments experiments.tsv`), and the logs of the two Python steps. Switch it on
+(`run_knockdown: true`) after one-off steps 2 and 5.
+
+Run the pipeline from the project directory on BeeGFS, after `pixi run study-samplesheet`
+and the reference download (one-off steps 4 and 10):
 
 ```bash
 mkdir -p logs
@@ -119,16 +140,22 @@ checked.
 Images are listed in `docs/containers.md`. The pipeline stops before any task starts if an
 image it needs is not recorded in `docs/containers.tsv`.
 
-Checking the wiring without the cluster (local executor, no containers):
+Checking the wiring without the cluster (local executor, no containers; the pixi
+environment must be first on `PATH`, because the nf-core modules ask Python for tool
+versions even in stub runs):
 
 ```bash
-pixi run python tests/pipeline_fixture.py tests/out/pipe
+pixi run python tests/pipeline_fixture.py tests/out/pipe                     # study branch
+pixi run python tests/pipeline_fixture.py tests/out/kd --branch knockdown    # knockdown branch
+export PATH="$PWD/.pixi/envs/default/bin:$PATH"
 nextflow run main.nf -profile test -stub-run -params-file tests/out/pipe/params.yaml \
+    --containers_tsv tests/data/containers.tsv
+nextflow run main.nf -profile test -stub-run -params-file tests/out/kd/params.yaml \
     --containers_tsv tests/data/containers.tsv
 ```
 
-The same command without `-stub-run` runs the tools for real on the synthetic data when
-`salmon` (2.11.0) and the pixi environment are on `PATH`. The `test` profile is for that and
+Without `-stub-run` the same commands run the tools for real on the synthetic data (the
+study branch also needs `salmon` 2.11.0 on `PATH`). The `test` profile is for that and
 for stub runs only; never use it for cluster runs.
 
 ## Getting real data
