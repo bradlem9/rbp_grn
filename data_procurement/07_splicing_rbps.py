@@ -14,12 +14,17 @@ Outputs (data/rbp_lists): go_splicing_regulators.txt, splicing_rbps_with_motif.t
 splicing_rbps_with_knockdown.txt, rbp_list_summary.tsv
 """
 import argparse
+import datetime as _dt
 import io
 from pathlib import Path
 
 import pandas as pd
 import requests
 
+from edgeprior.runlog import DataCheckError, run_log, write_text, write_tsv
+
+# UNVERIFIED: endpoint and parameter names (goUsage, downloadLimit) were not reachable from
+# the development session; check the first run's log for the number of symbols returned.
 QUICKGO = "https://www.ebi.ac.uk/QuickGO/services/annotation/downloadSearch"
 
 
@@ -30,7 +35,11 @@ def go_symbols(go_ids):
     r.raise_for_status()
     df = pd.read_csv(io.StringIO(r.text), sep="\t")
     col = [c for c in df.columns if c.upper() == "SYMBOL"][0]
-    return set(df[col].dropna().astype(str))
+    syms = set(df[col].dropna().astype(str))
+    print(f"[07] QuickGO: {len(df)} annotations, {len(syms)} gene symbols for {go_ids}")
+    if not syms:
+        raise DataCheckError(f"QuickGO returned no annotations for {go_ids}")
+    return syms
 
 
 def meme_rbps(path):
@@ -49,21 +58,37 @@ def main():
                                                   "data/motifs/rbns.meme"])
     ap.add_argument("--kd", default="data/encode/kd_experiments.tsv")
     ap.add_argument("--out", default="data/rbp_lists")
+    ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
+    with run_log("07_splicing_rbps", a, log_dir=a.log_dir, inputs=a.meme + [a.kd]):
+        build(a)
+
+
+def build(a):
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
     go = go_symbols(a.go)
-    motif = set().union(*[meme_rbps(m) for m in a.meme if Path(m).exists()])
-    kd = set(pd.read_csv(a.kd, sep="\t")["rbp"]) if Path(a.kd).exists() else set()
+    present = [m for m in a.meme if Path(m).exists()]
+    for m in sorted(set(a.meme) - set(present)):
+        print(f"WARNING motif file not found, ignored: {m}")
+    if not present:
+        raise DataCheckError("none of the --meme motif files exist; run 05_motifs.py first")
+    motif = set().union(*[meme_rbps(m) for m in present])
+    if Path(a.kd).exists():
+        kd = set(pd.read_csv(a.kd, sep="\t")["rbp"])
+    else:
+        kd = set()
+        print(f"WARNING {a.kd} not found: knockdown-based lists will be empty")
     lists = {"go_splicing_regulators": go,
              "splicing_rbps_with_motif": go & motif,
              "splicing_rbps_with_knockdown": go & kd,
              "splicing_rbps_with_motif_and_knockdown": go & motif & kd,
              "motif_rbps_with_knockdown_not_in_go": (motif & kd) - go}
     for k, v in lists.items():
-        (out / f"{k}.txt").write_text("\n".join(sorted(v)) + "\n")
+        write_text(out / f"{k}.txt", "\n".join(sorted(v)) + ("\n" if v else ""))
     s = pd.DataFrame({"list": list(lists), "n": [len(v) for v in lists.values()]})
-    s.to_csv(out / "rbp_list_summary.tsv", sep="\t", index=False)
+    s["go_terms"] = ",".join(a.go)
+    s["go_retrieved"] = _dt.date.today().isoformat()     # GO annotations change over time
+    write_tsv(s, out / "rbp_list_summary.tsv")
     print(s.to_string(index=False))
     print("Review motif_rbps_with_knockdown_not_in_go.txt by hand: GO is incomplete for "
           "splicing regulators, and some well-known ones may only be there.")
