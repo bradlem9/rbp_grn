@@ -3,7 +3,8 @@
 recompute mean(PSI_KD) - mean(PSI_ctrl) from the per-condition .psi files and
 correlate it with the .dpsi column. edgeprior expects dPSI = KD - control, i.e.
 a strongly positive correlation with kd_is_cond2=1. If it is negative, set
-kd_is_cond2=0 in experiments.tsv for every row.
+kd_is_cond2=0 in experiments.tsv for every row. Exits non-zero unless every checked
+experiment is OK, so it can gate the next step.
 
 Usage: python 03b_check_dpsi_sign.py [--suppa-dir data/suppa] [--n 5]
 """
@@ -12,14 +13,23 @@ from pathlib import Path
 
 import pandas as pd
 
+from edgeprior.runlog import DataCheckError, run_log
+
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--suppa-dir", default="data/suppa")
     ap.add_argument("--experiments", default="data/labels_input/experiments.tsv")
     ap.add_argument("--n", type=int, default=5)
+    ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
+    with run_log("03b_check_dpsi_sign", a, log_dir=a.log_dir, inputs=[a.experiments]):
+        check(a)
+
+
+def check(a):
     d = Path(a.suppa_dir)
+    bad = []
     ex = pd.read_csv(a.experiments, sep="\t").head(a.n)
     for r in ex.itertuples():
         dp = pd.read_csv(r.path, sep="\t")
@@ -33,6 +43,11 @@ def main():
         verdict = "OK (dPSI = KD - control)" if rho > 0.5 else \
                   "FLIPPED -> set kd_is_cond2=0" if rho < -0.5 else "UNCLEAR, inspect"
         print(f"{r.experiment_id} {r.rbp:>10}: corr(manual, SUPPA)={rho:+.3f}  {verdict}")
+        if not verdict.startswith("OK"):
+            bad.append(r.experiment_id)
+    if bad:
+        raise DataCheckError(f"dPSI sign not confirmed for {len(bad)} of {len(ex)} "
+                             f"experiments: {bad}")
 
 
 if __name__ == "__main__":
