@@ -121,3 +121,41 @@ def test_download_only_needs_no_gtf_and_stops_before_suppa(tmp_path):
     r = subprocess.run([sys.executable, DP / "03_route_a_suppa.py", "--annotation", "V29"],
                        cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode != 0 and "--gtf is required" in r.stderr
+
+
+def test_prepare_only_writes_plan_and_conditions(tmp_path):
+    """Pipeline mode: events from separate generateEvents output, no SUPPA2 run."""
+    fx = make_route_a(tmp_path)
+    ev = tmp_path / "ev"
+    ev.mkdir()
+    r = subprocess.run(["suppa.py", "generateEvents", "-i", fx["gtf"], "-o", ev / "events",
+                        "-f", "ioe", "-e", "SE", "SS", "MX", "RI", "FL"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    out = tmp_path / "prep"
+    _run([DP / "03_route_a_suppa.py", "--prepare-only", "--ioe-files",
+          *sorted(ev.glob("events_*.ioe")), "--gtf", fx["gtf"], "--annotation", "V29",
+          "--tq-dir", "data/suppa/tq", "--out", out], tmp_path)
+    plan = pd.read_csv(out / "plan.tsv", sep="\t")
+    assert plan.to_dict("records") == [{"experiment_id": "ENCSRKD1",
+                                        "kd_condition": "ENCSRKD1",
+                                        "ctrl_condition": "CTRL_ENCSRCT1"}]
+    assert sorted(p.name for p in (out / "tpm").iterdir()) == ["CTRL_ENCSRCT1.tpm",
+                                                              "ENCSRKD1.tpm"]
+    part = pd.read_csv(out / "experiments_partial.tsv", sep="\t")
+    assert part["path"].tolist() == ["dpsi/ENCSRKD1.dpsi"]
+    assert 0.75 < part["kd_efficiency"].iloc[0] < 0.9
+    assert (out / "events.ioe").exists() and not (out / "psi").exists()
+
+
+def test_prepare_only_fails_on_missing_quantification(tmp_path):
+    fx = make_route_a(tmp_path)
+    next((tmp_path / "data/suppa/tq").glob("*.tsv")).unlink()
+    ioe = tmp_path / "e_SE_strict.ioe"
+    ioe.write_text("seqname\tgene_id\tevent_id\talternative_transcripts\ttotal_transcripts\n"
+                   "chr1\tG\tG;SE:chr1:1-2:3-4:+\tT1\tT1,T2\n")
+    r = subprocess.run([sys.executable, DP / "03_route_a_suppa.py", "--prepare-only",
+                        "--ioe-files", ioe, "--gtf", fx["gtf"], "--annotation", "V29",
+                        "--tq-dir", "data/suppa/tq", "--out", "prep"],
+                       cwd=tmp_path, capture_output=True, text=True)
+    assert r.returncode != 0 and "quantification files missing" in r.stdout + r.stderr

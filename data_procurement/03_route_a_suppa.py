@@ -22,6 +22,13 @@ Usage:
   python 03_route_a_suppa.py --gtf <GENCODE GTF> --annotation V29 --threads 8
   python 03_route_a_suppa.py --download-only --annotation V29 --tq-dir <dir>
       (fetch the quantifications only, e.g. as a separate Slurm job; no GTF needed)
+  python 03_route_a_suppa.py --prepare-only --ioe-files <events_*.ioe> --gtf <GTF>
+      --annotation V29 --tq-dir <dir> --out <dir>
+      (pipeline mode, ROUTE_A_PREPARE: merge SUPPA2 event files into events.ioe, write
+      one tpm/<condition>.tpm per knockdown and per control set, plan.tsv (experiment,
+      knockdown condition, control condition) and experiments_partial.tsv (as
+      experiments.tsv, with path dpsi/<ENCSR>.dpsi). No download and no SUPPA2 run:
+      the pipeline runs psiPerEvent and diffSplice as separate tasks.)
 SUPPA2 comes from bioconda in the pixi environment (suppa.py on PATH).
 (-gc is not used: edgeprior applies BH across events itself; docs/decisions.md D11.)
 """
@@ -110,6 +117,22 @@ def generate_events(gtf: str, out: Path) -> Path:
     return ioe
 
 
+def merge_events(files, out: Path) -> Path:
+    """Merge SUPPA2 generateEvents per-type files (pipeline mode) into <out>/events.ioe."""
+    frames = []
+    for p in sorted(files):
+        f = pd.read_csv(p, sep="\t")
+        print(f"  {Path(p).name}: {len(f)} events")
+        frames.append(f)
+    merged = require_nonempty(pd.concat(frames), "SUPPA2 event set")
+    if merged["event_id"].duplicated().any():
+        raise DataCheckError("duplicate event IDs across SUPPA2 event files")
+    ioe = out / "events.ioe"
+    write_tsv(merged, ioe)
+    print(f"events: {len(merged)} from {len(frames)} files")
+    return ioe
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--gtf", help="GENCODE GTF (required unless --download-only)")
@@ -127,15 +150,22 @@ def main():
                     "(default <out>/tq)")
     ap.add_argument("--download-only", action="store_true",
                     help="download the quantifications, then stop")
+    ap.add_argument("--prepare-only", action="store_true",
+                    help="pipeline mode: write condition TPM tables and the plan, run no SUPPA2")
+    ap.add_argument("--ioe-files", nargs="+", type=Path,
+                    help="SUPPA2 generateEvents outputs to merge (--prepare-only)")
     ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
     if not a.download_only and not a.gtf:
         ap.error("--gtf is required unless --download-only")
+    if a.prepare_only and (a.download_only or not a.ioe_files or not a.tq_dir):
+        ap.error("--prepare-only needs --ioe-files and --tq-dir, and excludes --download-only")
     global SUPPA
     if a.suppa:
         SUPPA = shlex.split(a.suppa)
     enc = Path(a.encode_dir)
-    step = "03_route_a_download" if a.download_only else "03_route_a_suppa"
+    step = ("03_route_a_download" if a.download_only else
+            "03_route_a_prepare" if a.prepare_only else "03_route_a_suppa")
     with run_log(step, a, log_dir=a.log_dir,
                  inputs=[a.gtf, enc / "kd_experiments.tsv", enc / "kd_files.tsv"]):
         build(a, enc, Path(a.out).resolve())
@@ -145,7 +175,7 @@ def build(a, enc: Path, out: Path):
     tq_dir = Path(a.tq_dir).resolve() if a.tq_dir else out / "tq"
     tq_dir.mkdir(parents=True, exist_ok=True)
     if not a.download_only:
-        for d in ("tpm", "psi", "dpsi"):
+        for d in (("tpm",) if a.prepare_only else ("tpm", "psi", "dpsi")):
             (out / d).mkdir(parents=True, exist_ok=True)
 
     kd = pd.read_csv(enc / "kd_experiments.tsv", sep="\t").fillna({"controls": ""})
@@ -176,6 +206,16 @@ def build(a, enc: Path, out: Path):
     # ------------------------------------------------------------ download
     need = set(kd["accession"]) | {c for cs in kd["controls"] for c in cs.split(",")}
     todo = tq[tq["experiment"].isin(need)]
+    if a.prepare_only:
+        # pipeline mode: the quantifications were downloaded by the one-off step; never
+        # touch the network here. Missing files fail now rather than as NaN later.
+        absent = [r.accession for r in todo.itertuples()
+                  if not (tq_dir / f"{r.accession}.tsv").is_file()]
+        if absent:
+            raise DataCheckError(f"{len(absent)} quantification files missing from {tq_dir} "
+                                 f"(run download-encode-quant): {absent[:10]}")
+        print(f"prepare-only: {len(todo)} quantification files present in {tq_dir}")
+        todo = todo.iloc[0:0]
     sz = pd.to_numeric(todo["file_size"], errors="coerce").sum() / 1e9
     print(f"downloading {len(todo)} transcript-quantification files ({sz:.2f} GB per "
           f"ENCODE metadata; already-complete files with matching md5 are skipped)")
@@ -199,13 +239,13 @@ def build(a, enc: Path, out: Path):
             gene = t["gene_id"]
         return pd.DataFrame(cols), gene
 
-    ioe = generate_events(a.gtf, out)
+    ioe = merge_events(a.ioe_files, out) if a.prepare_only else generate_events(a.gtf, out)
     ioe_tx = set(pd.read_csv(ioe, sep="\t", usecols=["total_transcripts"])["total_transcripts"]
                  .str.split(",").explode())
 
     # ------------------------------------------------------------ PSI per condition
     gmap = gene_ids_by_name(Path(a.gtf))
-    jobs, rows, psi_done, skipped, no_gene = [], [], {}, [], []
+    jobs, rows, psi_done, skipped, no_gene, plan = [], [], {}, [], [], []
     checked_ids = False
 
     def psi_for(key, tpm_df):
@@ -213,6 +253,11 @@ def build(a, enc: Path, out: Path):
             return psi_done[key]
         tpm_path = out / "tpm" / f"{key}.tpm"
         psi_path = out / "psi" / f"{key}.psi"
+        if a.prepare_only:
+            if not tpm_path.exists():
+                write_suppa_tpm(tpm_df, tpm_path)
+            psi_done[key] = (tpm_path, None)
+            return psi_done[key]
         if not psi_path.exists():
             write_suppa_tpm(tpm_df, tpm_path)
             prefix = out / "psi" / f".{key}.tmp{os.getpid()}"
@@ -249,6 +294,8 @@ def build(a, enc: Path, out: Path):
         # relative paths against the CWD, so each job runs in its own fresh absolute
         # temporary directory, renamed to dpsi/<ENCSR>/ only when the job succeeds.
         final_dir = out / "dpsi" / r.accession
+        plan.append({"experiment_id": r.accession, "kd_condition": r.accession,
+                     "ctrl_condition": ctrl_key})
         jobs.append((r.accession, final_dir,
                      ["diffSplice", "-m", "empirical", "-i", str(ioe),
                       "-p", str(cp_path), str(kp_path), "-e", str(ct_path), str(kt_path),
@@ -279,6 +326,14 @@ def build(a, enc: Path, out: Path):
               f"their knockdown efficiency is unknown and they pass the efficiency filter: "
               f"{sorted(set(no_gene))[:20]}")
     require_nonempty(pd.DataFrame(rows), "knockdowns ready for diffSplice")
+    if a.prepare_only:
+        part = pd.DataFrame(rows)
+        part["path"] = [f"dpsi/{e}.dpsi" for e in part["experiment_id"]]
+        write_tsv(pd.DataFrame(plan), out / "plan.tsv")
+        write_tsv(part, out / "experiments_partial.tsv")
+        print(f"prepare-only: {len(plan)} knockdowns, {len(psi_done)} conditions "
+              f"({sum(k.startswith('CTRL_') for k in psi_done)} control sets) -> {out}")
+        return
 
     def diffsplice(acc, final_dir, args):
         tmp_dir = final_dir.parent / f".{acc}.tmp{os.getpid()}"
