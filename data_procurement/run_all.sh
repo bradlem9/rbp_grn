@@ -11,7 +11,7 @@ python "$D/02_encode_metadata.py" --out data/encode
 cat data/encode/annotation_report.txt
 ANN=${ANN:-V29}                    # set to the dominant genome_annotation in the report
 V=${ANN#V}
-bash "$D/01_download_reference.sh" "$V"          # add --phylop for conservation features
+bash "$D/01_download_reference.sh" "$V" data/reference   # add --phylop for conservation
 GTF=data/reference/gencode.v${V}.annotation.gtf
 
 python "$D/03_route_a_suppa.py" --gtf "$GTF" --annotation "$ANN" \
