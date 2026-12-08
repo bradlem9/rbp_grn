@@ -17,8 +17,9 @@
 # Each file is downloaded to <name>.part (resumable) and renamed only when complete and,
 # for .gz files, only after passing `gzip -t`; decompressed copies are written the same
 # way. A file that already exists under its final name is therefore complete. A failed
-# transfer is resumed from its .part file up to --attempts times (default 5), waiting
-# --retry-wait seconds (default 60) between attempts; rerunning the script also resumes.
+# transfer is resumed from its .part file, waiting --retry-wait seconds (default 60)
+# between attempts, until --attempts attempts in a row (default 5) add no bytes; a
+# rerun of the script also resumes.
 # Writes one log, stdout and stderr combined, to <log-dir>/01_download_reference_<ts>.log.
 set -euo pipefail
 
@@ -86,9 +87,14 @@ fetch() {  # fetch <url> <dest>
         # Each attempt resumes from <dest>.part (-C -). A dropped connection (for example
         # curl exit 56, "unexpected eof") is retried by this loop: curl's own --retry does
         # not cover it. Exit 33 means the server cannot resume; that file restarts from
-        # scratch. Any other failure is retried after a wait, up to $ATTEMPTS attempts.
-        local rc attempt=1
+        # scratch. An attempt that adds bytes to the .part file resets the count, so a
+        # large file on a connection that drops every few hundred MB still completes; the
+        # loop gives up only after $ATTEMPTS attempts in a row that add nothing.
+        local rc before have stalled=0 n=0
         while :; do
+            n=$((n + 1))
+            before=0
+            [ -e "$dest.part" ] && before=$(wc -c < "$dest.part" | tr -d ' ')
             rc=0
             curl -fsSL -C - -o "$dest.part" "$url" || rc=$?
             [ "$rc" -eq 0 ] && break
@@ -96,14 +102,19 @@ fetch() {  # fetch <url> <dest>
                 echo "server cannot resume $url; restarting it"
                 rm -f "$dest.part"
             fi
-            local have=0
+            have=0
             [ -e "$dest.part" ] && have=$(wc -c < "$dest.part" | tr -d ' ')
-            echo "attempt $attempt/$ATTEMPTS failed (curl exit $rc; $have bytes so far): $url"
-            if [ "$attempt" -ge "$ATTEMPTS" ]; then
-                echo "giving up on $url after $ATTEMPTS attempts" >&2
+            if [ "$rc" -ne 33 ] && [ "$have" -gt "$before" ]; then
+                stalled=0
+            else
+                stalled=$((stalled + 1))
+            fi
+            echo "attempt $n failed (curl exit $rc; $have bytes so far;" \
+                 "$stalled/$ATTEMPTS in a row without progress): $url"
+            if [ "$stalled" -ge "$ATTEMPTS" ]; then
+                echo "giving up on $url after $ATTEMPTS attempts in a row without progress" >&2
                 return "$rc"
             fi
-            attempt=$((attempt + 1))
             sleep "$RETRY_WAIT"
         done
         case "$dest" in
