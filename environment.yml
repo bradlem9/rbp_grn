@@ -1,0 +1,33 @@
+# edgeprior: everything needed to run, test and plot the module.
+#
+#   conda env create -f environment.yml        # run from the repository root
+#   conda activate edgeprior
+#   python -m pytest tests -q && edgeprior demo --out demo_out
+#
+# Version floors are the oldest combination the test suite and synthetic demo were
+# run against (Python 3.12, numpy 1.26, pandas 2.1, scikit-learn 1.3, LightGBM 4.1,
+# SHAP 0.44); the current releases (numpy 2.4, pandas 3.0, scikit-learn 1.8) pass too.
+# For the ENCODE / Salmon / SUPPA2 data-procurement tools, use
+# data_procurement/environment.yml instead (it includes everything here).
+name: edgeprior
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.12
+  # core
+  - numpy>=1.26
+  - pandas>=2.1
+  - scipy>=1.11
+  - scikit-learn>=1.3
+  - joblib>=1.3
+  - matplotlib-base>=3.8      # plotting (headless; no Qt)
+  # optional but recommended
+  - lightgbm>=4.1             # faster boosted trees; falls back to scikit-learn without it
+  - shap>=0.44                # TreeSHAP attributions (EdgePriorModel.explain)
+  - pyarrow>=14               # parquet feature stores; falls back to .tsv.gz without it
+  # development
+  - pytest>=7
+  - pip
+  - pip:
+      - -e .                  # installs edgeprior itself (editable) + the `edgeprior` command

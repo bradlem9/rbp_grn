@@ -1,0 +1,13 @@
+# Route B only (03c_route_b_rmats.py). Activate this env, or put its rmats.py on PATH,
+# when running route B; everything else uses edgeprior-data.
+#   conda env create -f data_procurement/environment-rmats.yml
+name: edgeprior-rmats
+channels:
+  - conda-forge
+  - bioconda
+  - nodefaults
+dependencies:
+  - rmats>=4.3
+  - samtools
+  - pandas
+  - requests
