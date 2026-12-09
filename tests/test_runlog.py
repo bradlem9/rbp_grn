@@ -88,3 +88,36 @@ def test_run_log_marks_failure(tmp_path):
             raise KeyError("missing column")
     text = log.path.read_text()
     assert "status: FAILED" in text and "KeyError" in text
+
+
+def test_git_commit_without_git_does_not_fail(monkeypatch):
+    """The pipeline image has no git; provenance must not break the step (cluster run
+    2026-12-09: PermissionError from subprocess)."""
+    import subprocess
+
+    from edgeprior import runlog
+
+    for exc in (PermissionError(13, "Permission denied", "git"),
+                FileNotFoundError(2, "No such file or directory", "git")):
+        def boom(*a, _exc=exc, **k):
+            raise _exc
+        monkeypatch.setattr(subprocess, "run", boom)
+        assert runlog.git_commit().startswith("unknown (git not available")
+
+
+def test_run_log_works_without_git_on_path(tmp_path):
+    """End to end: a run_log step with no git on PATH completes and records 'unknown'."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parent.parent
+    py = Path(sys.executable)
+    code = ("from edgeprior.runlog import run_log\n"
+            f"with run_log('nogit', log_dir={str(tmp_path)!r}):\n    print('ran')\n")
+    env = {"PATH": str(tmp_path / "empty"), "PYTHONPATH": str(repo), "HOME": str(tmp_path)}
+    (tmp_path / "empty").mkdir()
+    r = subprocess.run([py, "-c", code], capture_output=True, text=True, env=env, cwd=tmp_path)
+    assert r.returncode == 0, r.stderr
+    log = next(tmp_path.glob("nogit_*.log")).read_text()
+    assert "ran" in log and '"git_commit": "unknown (git not available' in log

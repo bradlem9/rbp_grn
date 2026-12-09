@@ -64,16 +64,25 @@ def package_versions(names=PACKAGES) -> dict:
 
 def git_commit() -> str:
     """Commit of the repository this code is running from, with a -dirty suffix if the
-    working tree has uncommitted changes; 'unknown' when not run from a git checkout."""
+    working tree has uncommitted changes; 'unknown' when not run from a git checkout or
+    when git cannot be run.
+
+    Provenance only: it never fails the step. Inside the pipeline's container the staged
+    code resolves to the checkout on BeeGFS, so .git exists, but the image has no git
+    (the 2026-12-09 cluster run failed here with PermissionError).
+    """
     repo = Path(__file__).resolve().parent.parent
     if not (repo / ".git").exists():
         return "unknown (not a git checkout)"
-    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
-                          capture_output=True, text=True)
-    if head.returncode != 0:
-        return f"unknown (git rev-parse failed: {head.stderr.strip()})"
-    dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain",
-                            "--untracked-files=no"], capture_output=True, text=True)
+    try:
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                              capture_output=True, text=True)
+        if head.returncode != 0:
+            return f"unknown (git rev-parse failed: {head.stderr.strip()})"
+        dirty = subprocess.run(["git", "-C", str(repo), "status", "--porcelain",
+                                "--untracked-files=no"], capture_output=True, text=True)
+    except OSError as err:          # git not installed, not executable, or not on PATH
+        return f"unknown (git not available: {err.strerror or err})"
     return head.stdout.strip() + ("-dirty" if dirty.stdout.strip() else "")
 
 
