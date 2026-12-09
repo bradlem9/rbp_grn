@@ -12,8 +12,8 @@ AlterNet fork; its outputs are plain TSVs that the RBP layer (Component 1) can c
 This repository is being brought in line with the lab's workflow rules. The Nextflow
 pipeline (`main.nf`) covers the study RNA-seq (FASTQ download, Salmon quantification, a
 library-type check) and route A of the knockdown branch (SUPPA2 events, PSI and dPSI per
-ENCODE knockdown, dPSI sign check); see "Pipeline" below. Event tables, features, training,
-prediction and regulons are not in it yet; until they are, run those steps as a Slurm job,
+ENCODE knockdown, dPSI sign check); see "Pipeline" below. It also builds the event
+tables. Features, training, prediction and regulons are not in it yet; until they are, run those steps as a Slurm job,
 not on a login node. Scientific defaults and
 their sign-off status are listed in `docs/decisions.md`; datasets and storage layout in
 `docs/datasets.md`.
@@ -114,10 +114,15 @@ ENCODE quantified with:
 | `SUPPA_DIFFSPLICE` | knockdown | empirical dPSI, control as condition 1 and knockdown as condition 2, `--tpm-threshold 1` (nf-core module) | `rbp-grn-python` |
 | `COLLECT_EXPERIMENTS` | run | `experiments.tsv`; fails if any knockdown has no or an empty result | `rbp-grn-python` |
 | `DPSI_SIGN_CHECK` | run | confirms dPSI = knockdown − control for every knockdown (`03b_check_dpsi_sign.py --n 0`) | `rbp-grn-python` |
+| `BUILD_EVENT_TABLES` | run | for events tested in a knockdown: alternative segment and 250-nt flanks in transcript orientation, coordinates, isoform map, mean phyloP per region (`04_build_event_tables.py`); starts after the sign check passes | `rbp-grn-python` |
 
 Its outputs go to `<publish_dir>/results/knockdown/route_a/`: `events.ioe`, `plan.tsv`,
 `experiments.tsv` with `dpsi/<ENCSR>.dpsi` next to it (ready for `python -m edgeprior
-labels --experiments experiments.tsv`), and the logs of the two Python steps. Switch it on
+labels --experiments experiments.tsv`), and the logs of the Python steps; and to
+`<publish_dir>/results/knockdown/event_tables/`: `events.tsv`, `regions.tsv`,
+`region_coords.tsv`, `isoform_events.tsv` and `regions.fa`. Splice-site strength
+(MaxEntScan) is not computed: `maxentpy` is not in the environment, so those two columns
+are absent. Switch it on
 (`run_knockdown: true`) after one-off steps 2 and 5.
 
 Run the pipeline from the project directory on BeeGFS, after `pixi run study-samplesheet`
