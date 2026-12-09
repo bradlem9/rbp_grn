@@ -16,8 +16,10 @@ Reads are simulated from a dUTP-like protocol (read 1 antisense: Salmon type ISR
 
 --branch knockdown instead writes the route A fixture (tests/route_a_fixture.py: one shRNA
 knockdown of RBPX and its control, 400 genes, 40 with a planted splicing change) as
-data/reference/gencode.v29.annotation.gtf, data/encode/{kd_experiments,kd_files}.tsv and
-data/encode/quantifications/, with a params.yaml that runs only the knockdown branch.
+data/reference/gencode.v29.annotation.gtf, data/reference/GRCh38.primary_assembly.genome.fa,
+a phyloP-like data/reference/hg38.phyloP100way.bw (score = position mod 10 / 10),
+data/encode/{kd_experiments,kd_files}.tsv and data/encode/quantifications/, with a
+params.yaml that runs only the knockdown branch.
 Synthetic data only; nothing here comes from a real sample.
 """
 import argparse
@@ -120,6 +122,18 @@ def knockdown(out: Path) -> int:
     ref = out / "data" / "reference"
     ref.mkdir(parents=True, exist_ok=True)
     fx["gtf"].rename(ref / "gencode.v29.annotation.gtf")
+    fx["genome"].rename(ref / "GRCh38.primary_assembly.genome.fa")
+    # phyloP-like bigWig: score = position mod 10 / 10 on chr1 (UCSC names, as the real file)
+    import pyBigWig
+    chroms = {}
+    for line in (ref / "GRCh38.primary_assembly.genome.fa").read_text().split(">")[1:]:
+        name, *seq = line.splitlines()
+        chroms[name.split()[0]] = sum(len(x) for x in seq)
+    bw = pyBigWig.open(str(ref / "hg38.phyloP100way.bw"), "w")
+    bw.addHeader(list(chroms.items()))
+    n = chroms["chr1"]
+    bw.addEntries("chr1", 0, values=[(i % 10) / 10 for i in range(n)], span=1, step=1)
+    bw.close()
     (out / "data" / "suppa" / "tq").rename(out / "data" / "encode" / "quantifications")
     params = {"publish_dir": str(out / "publish"), "data_dir": str(out / "data"),
               "rnaseq_dir": str(out / "data" / "rna-seq"), "genome_build": "GRCh38",

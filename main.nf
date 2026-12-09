@@ -6,8 +6,9 @@
 // KNOCKDOWN (params.run_knockdown), route A: SUPPA2 events from the GENCODE GTF, one TPM
 //   table per ENCODE knockdown and control set, PSI per condition, diffSplice per
 //   knockdown (dPSI = knockdown - control), collected into experiments.tsv and checked
-//   for the dPSI sign. Event tables, features, training and prediction follow in later
-//   changes.
+//   for the dPSI sign; then the event tables (sequences, coordinates, isoform map,
+//   conservation) for every event tested in a knockdown. Features, training and
+//   prediction follow in later changes.
 
 include { FETCH_FASTQ          } from './modules/local/fetch_fastq'
 include { SALMON_INDEX         } from './modules/nf-core/salmon/index/main'
@@ -19,6 +20,7 @@ include { SUPPA_PSIPEREVENT    } from './modules/nf-core/suppa/psiperevent/main'
 include { SUPPA_DIFFSPLICE     } from './modules/nf-core/suppa/diffsplice/main'
 include { COLLECT_EXPERIMENTS  } from './modules/local/collect_experiments'
 include { DPSI_SIGN_CHECK      } from './modules/local/dpsi_sign_check'
+include { BUILD_EVENT_TABLES   } from './modules/local/build_event_tables'
 
 workflow STUDY {
     take:
@@ -115,6 +117,7 @@ workflow KNOCKDOWN {
     take:
     gtf           // GENCODE GTF: the release ENCODE quantified with (D2)
     rel           // GENCODE release
+    genome_plain  // uncompressed genome FASTA (pyfaidx)
 
     main:
     def enc = "${params.data_dir}/encode"
@@ -193,10 +196,27 @@ workflow KNOCKDOWN {
         code,
     )
 
+    // Event tables for the events tested in at least one knockdown. Starts only after the
+    // dPSI sign check has passed, so a sign error never reaches the tables.
+    def phylop = params.use_phylop
+        ? file(params.phylop_bigwig ?: "${params.data_dir}/reference/hg38.phyloP100way.bw", checkIfExists: true)
+        : []
+    BUILD_EVENT_TABLES(
+        ROUTE_A_PREPARE.out.events,
+        file(genome_plain, checkIfExists: true),
+        COLLECT_EXPERIMENTS.out.dpsi.combine(DPSI_SIGN_CHECK.out.log).map { files -> files[0..-2] },
+        phylop,
+        code,
+    )
+
     emit:
     experiments = COLLECT_EXPERIMENTS.out.experiments
+    events = BUILD_EVENT_TABLES.out.events
+    regions = BUILD_EVENT_TABLES.out.regions
+    isoform_events = BUILD_EVENT_TABLES.out.isoform_events
     versions = ROUTE_A_PREPARE.out.versions
-        .mix(COLLECT_EXPERIMENTS.out.versions, DPSI_SIGN_CHECK.out.versions)
+        .mix(COLLECT_EXPERIMENTS.out.versions, DPSI_SIGN_CHECK.out.versions,
+             BUILD_EVENT_TABLES.out.versions)
 }
 
 workflow {
@@ -224,6 +244,7 @@ workflow {
     def transcripts = params.transcripts_fasta ?: "${ref_dir}/gencode.v${rel}.transcripts.fa.gz"
     def genome = params.genome_fasta ?: "${ref_dir}/GRCh38.primary_assembly.genome.fa.gz"
     def gtf = params.gtf ?: "${ref_dir}/gencode.v${rel}.annotation.gtf"
+    def genome_plain = params.genome_fasta_plain ?: "${ref_dir}/GRCh38.primary_assembly.genome.fa"
     def samplesheet = params.samplesheet ?: "${params.rnaseq_dir}/samplesheet_${params.study_batch}.csv"
     log.info "Reference: ${params.genome_build} (${params.genome_source}), GENCODE v${rel}"
     log.info "Branches: study=${params.run_study} knockdown=${params.run_knockdown}"
@@ -235,7 +256,7 @@ workflow {
         ch_versions = ch_versions.mix(STUDY.out.versions)
     }
     if (params.run_knockdown) {
-        KNOCKDOWN(gtf, rel)
+        KNOCKDOWN(gtf, rel, genome_plain)
         ch_versions = ch_versions.mix(KNOCKDOWN.out.versions)
     }
 
@@ -257,6 +278,10 @@ workflow {
         "run_knockdown: ${params.run_knockdown}\n",
         "encode_annotation: V${rel}\n",
         "route_a_tpm_threshold: ${params.route_a_tpm_threshold}\n",
+        "event_types: ${params.event_types}\n",
+        "event_flank: ${params.event_flank}\n",
+        "event_max_alt: ${params.event_max_alt}\n",
+        "phylop_bigwig: ${params.use_phylop ? (params.phylop_bigwig ?: "${params.data_dir}/reference/hg38.phyloP100way.bw") : 'none'}\n",
         "pipeline_commit: ${workflow.commitId ?: 'unknown (not run from a git revision)'}\n",
         "nextflow_version: ${nextflow.version}\n",
         "session_id: ${workflow.sessionId}\n",
