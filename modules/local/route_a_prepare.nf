@@ -9,8 +9,10 @@ process ROUTE_A_PREPARE {
     tag "GENCODE ${annotation}"
     container params.containers['rbp-grn-python']
 
+    // outputs are under prep/ in the task directory; publish them without that prefix
     publishDir "${params.publish_dir}/results/knockdown/route_a", mode: 'copy',
-        pattern: '{events.ioe,plan.tsv,experiments_partial.tsv,03_route_a_prepare_*.log}'
+        pattern: '{prep/events.ioe,prep/plan.tsv,prep/experiments_partial.tsv,03_route_a_prepare_*.log}',
+        saveAs: { fn -> fn.startsWith('prep/') ? fn.substring(5) : fn }
 
     input:
     path ioe_files, stageAs: 'events_in/*'
