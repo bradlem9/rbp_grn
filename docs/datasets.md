@@ -40,7 +40,7 @@ not reachable there). The ENCODE manifest step reports exact totals from ENCODE'
 
 | Dataset | Source | Build / release | Size | Status |
 | --- | --- | --- | --- | --- |
-| ENCODE RBP knockdown transcript quantifications (shRNA and CRISPR, K562 and HepG2, with matched controls) | ENCODE portal | GRCh38, GENCODE release per D2 | ~20 GB, *estimate* (≈1,200 files × ~15 MB) | approved 2026-12-05 |
+| ENCODE RBP knockdown transcript quantifications (shRNA and CRISPR, K562 and HepG2, with matched controls) | ENCODE portal | GRCh38, GENCODE release per D2 | ~61 GB, *estimate* (1,956 RSEM files, one per replicate, × ~31 MB; revised 2026-12-11: ENCODE also lists a kallisto file per replicate, which route A does not use) | approved 2026-12-05; increase to be confirmed |
 | ENCODE knockdown and control BAMs (route B, rMATS) | ENCODE portal | GRCh38 | several TB, *estimate* | **not approved** |
 | GRCh38 primary-assembly genome FASTA | GENCODE (EBI FTP) | GRCh38 | ~0.9 GB compressed, ~3 GB unpacked, *estimate* | approved 2026-12-05 |
 | GENCODE comprehensive annotation GTF | GENCODE (EBI FTP) | release per D2 | < 0.1 GB compressed, *estimate* | approved 2026-12-05 |

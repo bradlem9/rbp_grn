@@ -150,7 +150,7 @@ def test_prepare_only_writes_plan_and_conditions(tmp_path):
 
 def test_prepare_only_fails_on_missing_quantification(tmp_path):
     fx = make_route_a(tmp_path)
-    next((tmp_path / "data/suppa/tq").glob("*.tsv")).unlink()
+    (tmp_path / "data/suppa/tq" / "ENCFFKD11.tsv").unlink()      # an RSEM file
     ioe = tmp_path / "e_SE_strict.ioe"
     ioe.write_text("seqname\tgene_id\tevent_id\talternative_transcripts\ttotal_transcripts\n"
                    "chr1\tG\tG;SE:chr1:1-2:3-4:+\tT1\tT1,T2\n")
@@ -159,3 +159,44 @@ def test_prepare_only_fails_on_missing_quantification(tmp_path):
                         "--tq-dir", "data/suppa/tq", "--out", "prep"],
                        cwd=tmp_path, capture_output=True, text=True)
     assert r.returncode != 0 and "quantification files missing" in r.stdout + r.stderr
+
+
+def _prepare(tmp_path, fx):
+    ioe = tmp_path / "e_SE_strict.ioe"
+    ioe.write_text("seqname\tgene_id\tevent_id\talternative_transcripts\ttotal_transcripts\n"
+                   "chr1\tG\tG;SE:chr1:1-2:3-4:+\tT1\tT1,T2\n")
+    return subprocess.run([sys.executable, DP / "03_route_a_suppa.py", "--prepare-only",
+                           "--ioe-files", ioe, "--gtf", fx["gtf"], "--annotation", "V29",
+                           "--tq-dir", "data/suppa/tq", "--out", "prep"],
+                          cwd=tmp_path, capture_output=True, text=True)
+
+
+def test_rsem_chosen_over_kallisto(tmp_path):
+    """ENCODE lists RSEM and kallisto files per replicate (cluster run 2026-12-11: picking
+    by accession took kallisto and failed with KeyError 'TPM'). Only RSEM is used."""
+    fx = make_route_a(tmp_path)
+    for k in (tmp_path / "data/suppa/tq").glob("ENCFFA*.tsv"):
+        k.unlink()                         # kallisto files absent: must not be needed
+    r = _prepare(tmp_path, fx)
+    out = r.stdout + r.stderr
+    assert "RSEM quantification files (kallisto files are not used): 8 in, 4 kept" in out
+    assert "[check] 4 quantification files have the RSEM columns" in out
+
+
+def test_non_rsem_content_fails_listing_files(tmp_path):
+    fx = make_route_a(tmp_path)
+    tq = tmp_path / "data/suppa/tq"
+    (tq / "ENCFFKD12.tsv").write_text((tq / "ENCFFAKD12.tsv").read_text())   # kallisto body
+    r = _prepare(tmp_path, fx)
+    assert r.returncode != 0
+    assert "1 of 4 quantification files are not RSEM" in r.stdout + r.stderr
+    assert "ENCFFKD12.tsv (target_id" in r.stdout + r.stderr
+
+
+def test_two_rsem_files_for_one_replicate_fail(tmp_path):
+    fx = make_route_a(tmp_path)
+    kf = pd.read_csv(fx["encode"] / "kd_files.tsv", sep="\t")
+    extra = kf[kf["accession"] == "ENCFFKD11"].assign(accession="ENCFFKD19")
+    pd.concat([kf, extra]).to_csv(fx["encode"] / "kd_files.tsv", sep="\t", index=False)
+    r = _prepare(tmp_path, fx)
+    assert r.returncode != 0 and "share an experiment and replicate" in r.stdout + r.stderr

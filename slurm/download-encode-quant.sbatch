@@ -7,8 +7,9 @@
 #SBATCH --mail-user=bradlem9@ccf.org
 #SBATCH --mail-type=END
 #SBATCH --output=logs/%x_%j.log
-# Download the ENCODE knockdown transcript quantifications (~20 GB; exact total in
-# <data_dir>/encode/download_sizes.tsv) into <data_dir>/encode/quantifications.
+# Download the ENCODE knockdown RSEM transcript quantifications (~61 GB, estimate; the
+# route A row of <data_dir>/encode/download_sizes.tsv also counts the kallisto files,
+# which are not downloaded) into <data_dir>/encode/quantifications.
 # Needs `pixi run encode-metadata` first. Paths come from conf/params.cluster.yaml.
 # Submit from the project directory on BeeGFS:  mkdir -p logs && sbatch slurm/download-encode-quant.sbatch
 # Eight I/O-bound download threads with small in-memory tables: 2 CPUs, 4 GB.

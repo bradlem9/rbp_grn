@@ -117,6 +117,24 @@ def generate_events(gtf: str, out: Path) -> Path:
     return ioe
 
 
+RSEM_COLUMNS = ("transcript_id", "gene_id", "TPM")
+
+
+def check_rsem_headers(paths) -> None:
+    """Fail, listing every offender, if any quantification file lacks the RSEM columns
+    this script reads (a kallisto file has target_id/tpm instead)."""
+    bad = []
+    for p in paths:
+        with open(p) as fh:
+            cols = fh.readline().rstrip("\n").split("\t")
+        if not all(c in cols for c in RSEM_COLUMNS):
+            bad.append(f"{Path(p).name} ({', '.join(cols[:3])}, ...)")
+    if bad:
+        raise DataCheckError(f"{len(bad)} of {len(paths)} quantification files are not RSEM "
+                             f"(need columns {', '.join(RSEM_COLUMNS)}): {bad[:10]}")
+    print(f"[check] {len(paths)} quantification files have the RSEM columns")
+
+
 def merge_events(files, out: Path) -> Path:
     """Merge SUPPA2 generateEvents per-type files (pipeline mode) into <out>/events.ioe."""
     frames = []
@@ -197,10 +215,20 @@ def build(a, enc: Path, out: Path):
                & (files["assembly"] == "GRCh38") & (files["genome_annotation"] == a.annotation)]
     log_filter("03", f"files that are GRCh38 {a.annotation} transcript quantifications",
                len(files), len(tq))
+    # ENCODE's RNA-seq pipeline publishes two "transcript quantifications" per replicate:
+    # RSEM (transcript_id, gene_id, ..., TPM) and kallisto (target_id, ..., tpm). Only the
+    # submitted file name tells them apart in this metadata (call-rsem_quant/...
+    # _rsem.isoforms.results; seen 2026-12-11). Route A uses RSEM, whose columns this code
+    # reads; picking one file per replicate by accession took kallisto for about half.
     n0 = len(tq)
-    tq = tq.sort_values(["experiment", "bio_reps", "accession"]).drop_duplicates(
-        ["experiment", "bio_reps"])
-    log_filter("03", "quantification files, one per experiment and replicate", n0, len(tq))
+    tq = tq[tq["submitted_file_name"].fillna("").str.contains("rsem", case=False)]
+    log_filter("03", "RSEM quantification files (kallisto files are not used)", n0, len(tq))
+    dup = tq.duplicated(["experiment", "bio_reps"], keep=False)
+    if dup.any():
+        raise DataCheckError(
+            f"{int(dup.sum())} RSEM files share an experiment and replicate; expected one each: "
+            f"{tq.loc[dup, ['experiment', 'bio_reps', 'accession']].head(10).to_dict('records')}")
+    print(f"quantification files: one RSEM file for each of {len(tq)} experiment replicates")
     by_exp = {e: g for e, g in tq.groupby("experiment")}
 
     # ------------------------------------------------------------ download
@@ -215,6 +243,7 @@ def build(a, enc: Path, out: Path):
             raise DataCheckError(f"{len(absent)} quantification files missing from {tq_dir} "
                                  f"(run download-encode-quant): {absent[:10]}")
         print(f"prepare-only: {len(todo)} quantification files present in {tq_dir}")
+        check_rsem_headers([tq_dir / f"{r.accession}.tsv" for r in todo.itertuples()])
         todo = todo.iloc[0:0]
     sz = pd.to_numeric(todo["file_size"], errors="coerce").sum() / 1e9
     print(f"downloading {len(todo)} transcript-quantification files ({sz:.2f} GB per "
@@ -224,6 +253,9 @@ def build(a, enc: Path, out: Path):
                 for r in todo.itertuples()]
         for f in as_completed(futs):
             f.result()
+    if not a.prepare_only:
+        check_rsem_headers([tq_dir / f"{r.accession}.tsv"
+                            for r in tq[tq["experiment"].isin(need)].itertuples()])
     if a.download_only:
         print(f"download-only: {len(todo)} quantification files complete in {tq_dir}")
         return
