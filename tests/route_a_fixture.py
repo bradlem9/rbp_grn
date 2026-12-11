@@ -7,6 +7,9 @@ Builds, in a directory:
   data/encode/kd_experiments.tsv, kd_files.tsv   one shRNA knockdown (RBPX, K562) and its
                       control, two replicates each, GRCh38 / V29
   data/suppa/tq/ENCFF*.tsv                      RSEM-style transcript quantifications
+                      As on ENCODE (seen 2026-12-11), every replicate also has a kallisto
+                      "transcript quantifications" file (target_id, ..., tpm), listed with
+                      an accession that sorts before the RSEM one.
 
 Genes 1-40 lose 0.3 PSI of the inclusion isoform on knockdown; RBPX mRNA drops 80%.
 Coordinates are GTF-style (1-based, closed).
@@ -61,11 +64,19 @@ def make_route_a(root) -> dict:
                 d.loc[d["gene_id"] == "ENSG00000.1", "TPM"] *= 0.2
             f = f"ENCFF{acc[-3:]}{rep}"
             d.to_csv(tq_dir / f"{f}.tsv", sep="\t", index=False)
-            files.append({"accession": f, "href": f"/files/{f}/@@download/{f}.tsv",
-                          "experiment": acc, "output_type": "transcript quantifications",
-                          "assembly": "GRCh38", "genome_annotation": "V29",
-                          "bio_reps": str(rep), "md5sum": np.nan, "file_size": 1e6,
-                          "file_format": "tsv"})
+            k = f"ENCFFA{acc[-3:]}{rep}"            # kallisto: sorts first
+            d.rename(columns={"transcript_id": "target_id", "effective_length": "eff_length",
+                              "expected_count": "est_counts", "TPM": "tpm"})[
+                ["target_id", "length", "eff_length", "est_counts", "tpm"]
+            ].to_csv(tq_dir / f"{k}.tsv", sep="\t", index=False)
+            run = f"gs://encode-processing/caper_out_v04_05/rna/x/call-{{}}/shard-{rep - 1}"
+            for acc_f, name in ((f, f"{run.format('rsem_quant')}/rep{rep}{acc}_anno_rsem.isoforms.results"),
+                                (k, f"{run.format('kallisto')}/rep{rep}{acc}_abundance.tsv")):
+                files.append({"accession": acc_f, "href": f"/files/{acc_f}/@@download/{acc_f}.tsv",
+                              "experiment": acc, "output_type": "transcript quantifications",
+                              "assembly": "GRCh38", "genome_annotation": "V29",
+                              "bio_reps": str(rep), "md5sum": np.nan, "file_size": 1e6,
+                              "file_format": "tsv", "submitted_file_name": name})
     pd.DataFrame(files).to_csv(enc / "kd_files.tsv", sep="\t", index=False)
     pd.DataFrame([{"accession": "ENCSRKD1", "rbp": "RBPX", "cell_line": "K562",
                    "method": "shRNA", "controls": "ENCSRCT1", "is_rbp_target": True}]

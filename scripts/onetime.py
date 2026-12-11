@@ -15,7 +15,7 @@ Steps run once per project or dataset, from the project directory on BeeGFS:
     study-samplesheet      09  study RNA-seq samples and their FASTQ URLs (pipeline input)
   Slurm job (sbatch slurm/<step>.sbatch; exceed login-node limits):
     download-reference     01  GRCh38 genome, GENCODE GTF/transcripts, phyloP (> 1 GB)
-    download-encode-quant  03  ENCODE transcript quantifications (~20 GB)
+    download-encode-quant  03  ENCODE RSEM transcript quantifications (~61 GB)
 
 Each step writes its own log to <project_dir>/logs/<step>_<YYYYmmdd-HHMMSS>.log. The
 launcher refuses to run outside the project directory, from NFS, with a parameter the step
