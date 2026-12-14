@@ -55,6 +55,9 @@ on, check that the settings match your site:
   `--mem`. Check them against your node sizes and any per-user limits.
 - **Mail user:** job scripts send end-of-job mail to the project owner's address
   (`--mail-user`). Replace it with yours or remove it.
+- **Concurrency and retries:** the `slurm` profile keeps at most 50 pipeline jobs in the
+  queue at once (`executor.queueSize`) and retries a failed task once before stopping the
+  run (`errorStrategy 'retry'`, `maxRetries 1`). Adjust both to your site's limits.
 
 ## One-off setup steps
 
