@@ -2,9 +2,10 @@
 
 Scientific and design choices for this project, with the reason for each and its status.
 The project rules make tools, thresholds, normalisation, statistical models and
-multiple-testing methods the user's decision. Defaults marked **awaiting sign-off** were
-set during early development without that approval; they stay as they are until each is
-accepted or changed here, and a change is made in its own commit that cites the entry.
+multiple-testing methods the user's decision. Every entry below is **accepted** as of
+2026-12-15; a later change to any of them is made in its own commit that cites the entry.
+A default marked **awaiting sign-off** was set during early development without that
+approval and stays as it is until accepted or changed here.
 
 Status values: **accepted** (user decision, dated), **awaiting sign-off**, **open**
 (no default chosen yet).
@@ -252,11 +253,13 @@ bias flags; both are kept, as originally proposed. Salmon 2.11.0 has no option t
 the Gibbs sampler, so the Gibbs samples differ between runs; the point estimates do not
 (deterministic mode is Salmon's default since 2.6.0).
 
-### D32. Near-zero mapping: a sample mapping under 1% of fragments fails the run — awaiting sign-off
+### D32. Near-zero mapping: a sample mapping under 1% of fragments fails the run — accepted 2026-12-15
 
 Applies the "zero or near-zero overlap is a failure" rule to read mapping (wrong
 reference, species or files). Low but non-zero mapping rates are reported in
-`libtype_summary.tsv`, not failed. Parameter `min_percent_mapped`.
+`libtype_summary.tsv`, not failed. Parameter `min_percent_mapped`. The 12 pilot samples
+all mapped far above this (see `libtype_summary.tsv`), so the threshold has not yet been
+exercised on a failing sample.
 
 ## Infrastructure
 
