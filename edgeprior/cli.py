@@ -242,7 +242,9 @@ def main(argv=None):
     s.add_argument("--threshold", type=float, default=0.5)
     s.add_argument("--min-size", type=int, default=5); s.add_argument("--max-size", type=int)
     s.add_argument("--grn-edges", help="TSV rbp, isoform_id, importance (GRNBoost2)")
-    s.add_argument("--top-frac", type=float, default=0.1)
+    s.add_argument("--top-frac", type=float, default=1.0,
+                   help="fraction of each target's co-expression regulators counted as "
+                        "detected; 1.0 (D22) counts every reported edge")
     s.add_argument("--usage", help="samples x isoforms usage TSV (first col = sample)")
     s.add_argument("--iso-expr", help="samples x isoforms TPM TSV, for null matching")
     s.add_argument("--n-perm", type=int, default=200)

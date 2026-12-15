@@ -65,3 +65,46 @@ def test_transcript_id_mismatch_fails(tmp_path):
     r = _run(tmp_path, "--samplesheet", "ss.tsv")
     assert r.returncode != 0 and "found in the GTF" in r.stdout + r.stderr
     assert not (tmp_path / "study").exists()
+
+
+def _matrix_run(tmp_path, tpm_rows, *args):
+    """tpm_rows: {transcript_id: [TPM per sample]} for two samples."""
+    make_route_a(tmp_path)
+    m = pd.DataFrame(tpm_rows, index=["S1", "S2"]).T
+    m.index.name = "Name"
+    m.to_csv(tmp_path / "m.tsv", sep="\t")
+    pd.DataFrame({"sample": ["S1", "S2"]}).to_csv(tmp_path / "ss.tsv", sep="\t", index=False)
+    return _run(tmp_path, "--samplesheet", "ss.tsv", "--matrix", "m.tsv", *args)
+
+
+def test_low_usage_and_constant_isoforms_are_kept_by_default(tmp_path):
+    """D23: no minimum mean usage and no usage-variance gate by default, so a 1%-usage
+    isoform and a perfectly constant one both survive."""
+    rows = {"ENST000001.1": [99.0, 99.0], "ENST000002.1": [1.0, 1.0],   # constant, 1% usage
+            "ENST000011.1": [50.0, 90.0], "ENST000012.1": [50.0, 10.0]}
+    r = _matrix_run(tmp_path, rows)
+    assert r.returncode == 0, r.stdout + r.stderr
+    usage = pd.read_csv(tmp_path / "study/usage.tsv", sep="\t", index_col=0)
+    assert "ENST000002.1" in usage.columns and usage["ENST000002.1"].tolist() == [0.01, 0.01]
+    assert len(usage.columns) == 4
+
+
+def test_usage_and_variance_gates_still_work_when_asked(tmp_path):
+    rows = {"ENST000001.1": [99.0, 99.0], "ENST000002.1": [1.0, 1.0],
+            "ENST000011.1": [50.0, 90.0], "ENST000012.1": [50.0, 10.0]}
+    r = _matrix_run(tmp_path, rows, "--min-usage", "0.05", "--min-var", "1e-4")
+    assert r.returncode == 0, r.stdout + r.stderr
+    usage = pd.read_csv(tmp_path / "study/usage.tsv", sep="\t", index_col=0)
+    assert "ENST000002.1" not in usage.columns          # 1% usage, below --min-usage
+    assert sorted(usage.columns) == ["ENST000011.1", "ENST000012.1"]
+
+
+def test_zero_usage_isoform_never_counts_as_a_second_isoform(tmp_path):
+    """With --min-usage 0 a never-expressed isoform must not satisfy the ">= 2 expressed
+    isoforms" gate, or single-isoform genes would pass as multi-isoform."""
+    rows = {"ENST000001.1": [10.0, 10.0], "ENST000002.1": [0.0, 0.0],   # second never seen
+            "ENST000011.1": [50.0, 90.0], "ENST000012.1": [50.0, 10.0]}
+    r = _matrix_run(tmp_path, rows)
+    assert r.returncode == 0, r.stdout + r.stderr
+    usage = pd.read_csv(tmp_path / "study/usage.tsv", sep="\t", index_col=0)
+    assert sorted(usage.columns) == ["ENST000011.1", "ENST000012.1"]

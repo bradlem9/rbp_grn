@@ -111,14 +111,17 @@ def build_regulons(iso_priors: pd.DataFrame, prior_threshold: float = 0.5,
 
 
 def annotate_with_coexpression(iso_priors: pd.DataFrame, grn: pd.DataFrame,
-                               prior_threshold: float = 0.5, top_frac: float = 0.1,
+                               prior_threshold: float = 0.5, top_frac: float = 1.0,
                                alpha: float = 0.5) -> pd.DataFrame:
     """Combine priors with a co-expression layer (e.g. GRNBoost2 RBP -> isoform-usage
     importances; columns rbp, isoform_id, importance).
 
     Importance is rank-normalised *within each target* (importances are not
-    comparable across targets). Detected = in the top `top_frac` of regulators for
-    that target. Categories: Supported / Data-only / Prior-only (Component 1).
+    comparable across targets). Detected = the regulator has an edge to that target and is
+    in its top `top_frac` of regulators; top_frac = 1.0 (D22) means every regulator the
+    co-expression run reports for that target counts, so low-importance edges to
+    low-usage isoforms are kept. Categories: Supported / Data-only / Prior-only
+    (Component 1).
     combined = rank_prior^alpha * rank_importance^(1-alpha) (weighted geometric mean)."""
     g = grn.copy()
     # GRN targets legitimately include isoforms without events and regulators without
@@ -131,7 +134,10 @@ def annotate_with_coexpression(iso_priors: pd.DataFrame, grn: pd.DataFrame,
     m = iso_priors.merge(g[["rbp", "isoform_id", "importance", "imp_rank"]],
                          on=["rbp", "isoform_id"], how="outer")
     m["prior_rank"] = m["prior"].rank(pct=True)
-    m["detected"] = m["imp_rank"].fillna(0) >= 1 - top_frac
+    # a pair with no co-expression edge has no imp_rank and is never "detected", whatever
+    # top_frac is (with top_frac = 1.0, fillna(0) >= 0 would call every prior-only pair
+    # detected)
+    m["detected"] = m["imp_rank"].notna() & (m["imp_rank"] >= 1 - top_frac)
     m["prior_hi"] = m["prior"].fillna(0) >= prior_threshold
     m["category"] = np.select(
         [m["detected"] & m["prior_hi"], m["detected"], m["prior_hi"]],

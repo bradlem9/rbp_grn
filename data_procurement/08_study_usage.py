@@ -18,6 +18,13 @@ Single-cell (full-length or long-read only; see Component 7): aggregate counts t
 metacells/pseudobulk first and pass the resulting isoforms x metacells TPM matrix with
 --matrix; the samplesheet then lists the matrix's column names.
 
+Filters (D23): keep isoforms of genes whose mean gene TPM is at least --min-gene-tpm, in
+genes with at least two expressed isoforms. An isoform counts as expressed when its mean
+    ap.add_argument("--min-var", type=float, default=0.0,
+                    help="drop near-constant usage; 0 (D23) keeps every isoform")
+isoform is dropped for low or near-constant usage: the user chose to keep the full
+diversity of low-usage isoforms, and both gates stay available for later runs.
+
 Outputs (data/study): iso_tpm.tsv, usage.tsv (samples x isoforms, filtered),
 gene_tpm.tsv, rbp_expr.tsv (gene-level TPM by symbol, for activity_vs_expression)
 """
@@ -56,9 +63,10 @@ def main():
     ap.add_argument("--matrix", help="isoforms x samples TPM TSV (e.g. metacells)")
     ap.add_argument("--min-gene-tpm", type=float, default=1.0,
                     help="gene mean TPM required")
-    ap.add_argument("--min-usage", type=float, default=0.05,
+    ap.add_argument("--min-usage", type=float, default=0.0,
                     help="isoform must reach this mean usage to count as expressed")
-    ap.add_argument("--min-var", type=float, default=1e-4, help="drop near-constant usage")
+    ap.add_argument("--min-var", type=float, default=0.0,
+                    help="drop isoforms whose usage variance is below this; 0 (D23) keeps all")
     ap.add_argument("--out", default="data/study")
     ap.add_argument("--log-dir", default="logs")
     a = ap.parse_args()
@@ -111,7 +119,11 @@ def build(a):
     usage = tpm.div(gene_tpm.reindex(genes).to_numpy()).fillna(0)
 
     ok_gene = gene_tpm.mean(axis=1) >= a.min_gene_tpm
-    expr_iso = usage.mean(axis=1) >= a.min_usage
+    # An isoform with zero mean usage is never "expressed", whatever --min-usage is, so
+    # that the ">= 2 expressed isoforms" gate still means two isoforms the data support
+    # (with --min-usage 0, "usage >= 0" would count every annotated isoform).
+    mean_usage = usage.mean(axis=1)
+    expr_iso = (mean_usage > 0) & (mean_usage >= a.min_usage)
     n_expr = expr_iso.groupby(genes).sum()
     multi = n_expr[n_expr >= 2].index
     in_ok_gene = genes.isin(ok_gene[ok_gene].index)
@@ -120,7 +132,8 @@ def build(a):
     k1 = in_ok_gene
     log_filter("08", f"isoforms of genes with mean TPM >= {a.min_gene_tpm}", len(tpm), int(k1.sum()))
     k2 = k1 & expr_iso
-    log_filter("08", f"... with mean usage >= {a.min_usage}", int(k1.sum()), int(k2.sum()))
+    log_filter("08", f"... expressed (mean usage > 0 and >= {a.min_usage})",
+               int(k1.sum()), int(k2.sum()))
     k3 = k2 & in_multi
     log_filter("08", "... in genes with >= 2 such isoforms", int(k2.sum()), int(k3.sum()))
     keep = k3 & var_ok
