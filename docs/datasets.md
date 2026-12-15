@@ -61,6 +61,14 @@ All coordinate-bearing inputs are GRCh38. Contig names differ by source: GENCODE
 (including the mitochondrial contig) and fail on zero or near-zero overlap. These checks are
 part of the library-hardening work and are not yet in the code.
 
+## eCLIP peaks (measured 2026-12-15)
+
+`eclip_files.tsv` lists 250 GRCh38 peak BED files, one per eCLIP experiment, 21,160,491
+bytes (0.02 GB) in total. They are downloaded by `ECLIP_FEATURES` inside the pipeline
+rather than by a one-off step, because the overlap depends on `region_coords.tsv` from
+`BUILD_EVENT_TABLES`. `params.eclip_raw_dir` can point at an existing copy so a rerun does
+not fetch them again.
+
 ## Study RNA-seq: GSE141910
 
 | Item | Value |

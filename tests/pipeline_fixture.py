@@ -18,8 +18,11 @@ Reads are simulated from a dUTP-like protocol (read 1 antisense: Salmon type ISR
 knockdown of RBPX and its control, 400 genes, 40 with a planted splicing change) as
 data/reference/gencode.v29.annotation.gtf, data/reference/GRCh38.primary_assembly.genome.fa,
 a phyloP-like data/reference/hg38.phyloP100way.bw (score = position mod 10 / 10),
-data/encode/{kd_experiments,kd_files}.tsv and data/encode/quantifications/, with a
-params.yaml that runs only the knockdown branch.
+data/encode/{kd_experiments,kd_files}.tsv and data/encode/quantifications/. It also writes
+data/encode/eclip_files.tsv and data/encode/eclip_raw/*.bed.gz: synthetic eCLIP peaks for
+RBPX over the alternative segment of every planted event (plus peaks below the D12
+thresholds and on the wrong strand, which must be filtered out), so ECLIP_FEATURES runs
+without reaching the ENCODE portal. params.yaml runs only the knockdown branch.
 Synthetic data only; nothing here comes from a real sample.
 """
 import argparse
@@ -115,6 +118,47 @@ def main(argv=None):
     return 0
 
 
+def _eclip(out: Path) -> None:
+    """Synthetic eCLIP peaks for RBPX: one passing peak inside each planted event's
+    alternative exon, plus two that the D12 filters must remove."""
+    import gzip
+
+    import pandas as pd
+
+    from route_a_fixture import PLANTED      # genes with a planted splicing change
+
+    enc = out / "data" / "encode"
+    raw = enc / "eclip_raw"
+    raw.mkdir(parents=True, exist_ok=True)
+    gtf = (out / "data" / "reference" / "gencode.v29.annotation.gtf").read_text()
+    # middle exon of each planted gene: the SE event's alternative segment
+    exons = {}
+    for line in gtf.splitlines():
+        f = line.split("\t")
+        if len(f) > 8 and f[2] == "exon":
+            gene = f[8].split('gene_id "')[1].split('"')[0]
+            exons.setdefault(gene, []).append((int(f[3]), int(f[4]), f[6]))
+    rows = []
+    for g in sorted(PLANTED):
+        gid = f"ENSG{g:05d}.1"
+        spans = sorted(exons.get(gid, []))
+        if len(spans) < 3:
+            continue
+        start, end, strand = spans[len(spans) // 2]
+        # GTF is 1-based closed, BED 0-based half-open: [start - 1, end)
+        rows.append((start - 1, end, strand, 5.0, 5.0))          # passes D12
+        rows.append((start - 1, end, "-" if strand == "+" else "+", 5.0, 5.0))   # wrong strand
+        rows.append((start - 1, end, strand, 1.0, 5.0))          # below log2FC >= 3
+    with gzip.open(raw / "ENCFFECL1.bed.gz", "wt") as fh:
+        for start, end, strand, fc, p in rows:
+            fh.write(f"chr1\t{start}\t{end}\tpk\t0\t{strand}\t{fc}\t{p}\n")
+    pd.DataFrame([{"accession": "ENCFFECL1", "rbp": "RBPX", "cell_line": "K562",
+                   "experiment": "ENCSRECL1", "href": "/files/ENCFFECL1/@@download/ENCFFECL1.bed.gz",
+                   "md5sum": None, "file_size": raw.joinpath("ENCFFECL1.bed.gz").stat().st_size,
+                   "assembly": "GRCh38", "output_type": "peaks"}]
+                 ).to_csv(enc / "eclip_files.tsv", sep="\t", index=False)
+
+
 def knockdown(out: Path) -> int:
     from route_a_fixture import make_route_a     # tests/ is on sys.path (script directory)
     out.mkdir(parents=True, exist_ok=True)
@@ -135,11 +179,13 @@ def knockdown(out: Path) -> int:
     bw.addEntries("chr1", 0, values=[(i % 10) / 10 for i in range(n)], span=1, step=1)
     bw.close()
     (out / "data" / "suppa" / "tq").rename(out / "data" / "encode" / "quantifications")
+    _eclip(out)
     params = {"publish_dir": str(out / "publish"), "data_dir": str(out / "data"),
               "rnaseq_dir": str(out / "data" / "rna-seq"), "genome_build": "GRCh38",
               "genome_source": "synthetic test fixture", "gencode_release": 29,
               "study_accession": "TEST", "study_batch": "test",
-              "run_study": False, "run_knockdown": True}
+              "run_study": False, "run_knockdown": True,
+              "eclip_raw_dir": str(out / "data" / "encode" / "eclip_raw")}
     (out / "params.yaml").write_text(yaml.safe_dump(params))
     print(out / "params.yaml")
     return 0

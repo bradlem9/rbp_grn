@@ -118,11 +118,13 @@ ENCODE quantified with:
 | `COLLECT_EXPERIMENTS` | run | `experiments.tsv`; fails if any knockdown has no or an empty result | `rbp-grn-python` |
 | `DPSI_SIGN_CHECK` | run | confirms dPSI = knockdown − control for every knockdown (`03b_check_dpsi_sign.py --n 0`) | `rbp-grn-python` |
 | `BUILD_EVENT_TABLES` | run | for events tested in a knockdown: alternative segment and 250-nt flanks in transcript orientation, coordinates, isoform map, mean phyloP per region (`04_build_event_tables.py`); starts after the sign check passes | `rbp-grn-python` |
+| `ECLIP_FEATURES` | run | eCLIP peak overlap per (event, RBP, region), the direct-binding feature (`06_eclip_features.py`); downloads ~250 peak BEDs (~21 MB) from the ENCODE portal. Skipped with `run_knockdown` off or `use_eclip: false` | `rbp-grn-python` |
 
 Its outputs go to `<publish_dir>/results/knockdown/route_a/`: `events.ioe`, `plan.tsv`,
 `experiments.tsv` with `dpsi/<ENCSR>.dpsi` next to it (ready for `python -m edgeprior
-labels --experiments experiments.tsv`), and the logs of the Python steps; and to
-`<publish_dir>/results/knockdown/event_tables/`: `events.tsv`, `regions.tsv`,
+labels --experiments experiments.tsv`), and the logs of the Python steps; to
+`<publish_dir>/results/knockdown/eclip/eclip.tsv.gz` (use with `featurize --external
+eclip=eclip.tsv.gz`); and to `<publish_dir>/results/knockdown/event_tables/`: `events.tsv`, `regions.tsv`,
 `region_coords.tsv`, `isoform_events.tsv` and `regions.fa`. Splice-site strength
 (MaxEntScan) is not computed: `maxentpy` is not in the environment, so those two columns
 are absent. Switch it on
