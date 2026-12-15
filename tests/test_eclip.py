@@ -48,3 +48,18 @@ def test_unstranded_peaks_fail(tmp_path):
     r = _run(tmp_path, _setup(tmp_path, peak_strand="."))
     assert r.returncode != 0 and "must be stranded" in r.stdout + r.stderr
     assert not (tmp_path / "eclip.tsv.gz").exists()
+
+
+def test_raw_dir_is_used_instead_of_the_encode_dir(tmp_path):
+    """The pipeline downloads into the task directory, never beside the staged inputs."""
+    enc = _setup(tmp_path)
+    raw = tmp_path / "elsewhere"
+    (enc / "eclip_raw").rename(raw)
+    r = subprocess.run([sys.executable, DP / "06_eclip_features.py", "--encode-dir", enc,
+                        "--raw-dir", raw, "--coords", tmp_path / "coords.tsv",
+                        "--out", tmp_path / "eclip.tsv.gz", "--log-dir", tmp_path / "logs"],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not (enc / "eclip_raw").exists()
+    df = pd.read_csv(tmp_path / "eclip.tsv.gz", sep="\t").set_index("event_id")
+    assert df.loc["E1", "peaks_alt"] == 1

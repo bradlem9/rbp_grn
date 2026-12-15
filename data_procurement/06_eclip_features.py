@@ -10,6 +10,9 @@ LEAKAGE: if eCLIP is a feature, do not use eCLIP-derived labels for evaluation,
 and report the prior's performance with and without it (`evaluate --drop ext__eclip`).
 
 Usage: python 06_eclip_features.py [--min-log2fc 3 --min-log10p 3]
+       python 06_eclip_features.py --encode-dir <dir> --raw-dir <dir> --coords ... --out ...
+       (--raw-dir holds the downloaded peak BEDs; the pipeline points it at the task
+       directory so nothing is written beside the staged inputs)
 """
 import argparse
 from pathlib import Path
@@ -24,6 +27,8 @@ from edgeprior.runlog import DataCheckError, check_contigs, log_filter, run_log,
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--encode-dir", default="data/encode")
+    ap.add_argument("--raw-dir", help="where the peak BEDs are downloaded "
+                                      "(default <encode-dir>/eclip_raw)")
     ap.add_argument("--coords", default="data/edgeprior_inputs/region_coords.tsv")
     ap.add_argument("--out", default="data/edgeprior_inputs/eclip.tsv.gz")
     ap.add_argument("--min-log2fc", type=float, default=3.0)
@@ -37,7 +42,7 @@ def main():
 
 def build(a):
     ef = pd.read_csv(Path(a.encode_dir) / "eclip_files.tsv", sep="\t")
-    raw = Path(a.encode_dir) / "eclip_raw"
+    raw = Path(a.raw_dir) if a.raw_dir else Path(a.encode_dir) / "eclip_raw"
     peaks, n_in, empty = [], 0, []
     for r in ef.itertuples():
         p = download(r.href, raw / f"{r.accession}.bed.gz", r.md5sum)

@@ -7,8 +7,9 @@
 //   table per ENCODE knockdown and control set, PSI per condition, diffSplice per
 //   knockdown (dPSI = knockdown - control), collected into experiments.tsv and checked
 //   for the dPSI sign; then the event tables (sequences, coordinates, isoform map,
-//   conservation) for every event tested in a knockdown. Features, training and
-//   prediction follow in later changes.
+//   conservation) for every event tested in a knockdown, and the eCLIP direct-binding
+//   features for those regions. Motif features, training and prediction follow in later
+//   changes.
 
 include { FETCH_FASTQ          } from './modules/local/fetch_fastq'
 include { SALMON_INDEX         } from './modules/nf-core/salmon/index/main'
@@ -21,6 +22,7 @@ include { SUPPA_DIFFSPLICE     } from './modules/nf-core/suppa/diffsplice/main'
 include { COLLECT_EXPERIMENTS  } from './modules/local/collect_experiments'
 include { DPSI_SIGN_CHECK      } from './modules/local/dpsi_sign_check'
 include { BUILD_EVENT_TABLES   } from './modules/local/build_event_tables'
+include { ECLIP_FEATURES       } from './modules/local/eclip_features'
 
 workflow STUDY {
     take:
@@ -209,14 +211,30 @@ workflow KNOCKDOWN {
         code,
     )
 
+    // eCLIP direct-binding features for the same event regions (D12). Optional: without
+    // eclip_files.tsv, or for an eCLIP-free feature set.
+    ch_eclip = channel.empty()
+    ch_eclip_versions = channel.empty()
+    if (params.use_eclip) {
+        ECLIP_FEATURES(
+            BUILD_EVENT_TABLES.out.region_coords,
+            file(params.eclip_files_tsv ?: "${enc}/eclip_files.tsv", checkIfExists: true),
+            params.eclip_raw_dir ? file(params.eclip_raw_dir, checkIfExists: true) : [],
+            code,
+        )
+        ch_eclip = ECLIP_FEATURES.out.features
+        ch_eclip_versions = ECLIP_FEATURES.out.versions
+    }
+
     emit:
     experiments = COLLECT_EXPERIMENTS.out.experiments
+    eclip = ch_eclip
     events = BUILD_EVENT_TABLES.out.events
     regions = BUILD_EVENT_TABLES.out.regions
     isoform_events = BUILD_EVENT_TABLES.out.isoform_events
     versions = ROUTE_A_PREPARE.out.versions
         .mix(COLLECT_EXPERIMENTS.out.versions, DPSI_SIGN_CHECK.out.versions,
-             BUILD_EVENT_TABLES.out.versions)
+             BUILD_EVENT_TABLES.out.versions, ch_eclip_versions)
 }
 
 workflow {
@@ -281,6 +299,9 @@ workflow {
         "event_types: ${params.event_types}\n",
         "event_flank: ${params.event_flank}\n",
         "event_max_alt: ${params.event_max_alt}\n",
+        "use_eclip: ${params.use_eclip}\n",
+        "eclip_min_log2fc: ${params.eclip_min_log2fc}\n",
+        "eclip_min_log10p: ${params.eclip_min_log10p}\n",
         "phylop_bigwig: ${params.use_phylop ? (params.phylop_bigwig ?: "${params.data_dir}/reference/hg38.phyloP100way.bw") : 'none'}\n",
         "pipeline_commit: ${workflow.commitId ?: 'unknown (not run from a git revision)'}\n",
         "nextflow_version: ${nextflow.version}\n",
