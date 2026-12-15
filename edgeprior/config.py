@@ -10,9 +10,10 @@ from .runlog import write_text
 
 @dataclass
 class LabelConfig:
-    # Positive: |dPSI| >= min_abs_dpsi AND FDR < max_fdr (doc defaults 0.1 / 0.05)
+    # Positive: |dPSI| >= min_abs_dpsi AND FDR < max_fdr (D3: 0.10 / 0.10; the user chose
+    # FDR < 0.10 over the 0.05 first proposed, to keep more true splicing changes)
     min_abs_dpsi: float = 0.10
-    max_fdr: float = 0.05
+    max_fdr: float = 0.10
     # Negative: testable, not positive, and |dPSI| < neg_max_abs_dpsi.
     # Events between neg_max_abs_dpsi and min_abs_dpsi are a grey zone -> unlabeled.
     neg_max_abs_dpsi: float = 0.05

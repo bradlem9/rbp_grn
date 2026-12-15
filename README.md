@@ -204,7 +204,7 @@ All thresholds live in `edgeprior/config.py` and can be overridden with `--confi
 
 ## What each stage does
 
-**Labels.** dPSI is stored as knockdown minus control. Positive: |dPSI| ≥ 0.1 and FDR < 0.05.
+**Labels.** dPSI is stored as knockdown minus control. Positive: |dPSI| ≥ 0.1 and FDR < 0.1 (D3).
 Negative: testable in both conditions and |dPSI| < 0.05. Everything else, including untestable
 events and the 0.05–0.1 grey zone, is unlabeled and never used as a negative. Experiments below
 `min_kd_efficiency` are dropped. Replicate experiments collapse per (RBP, event, cell line) with
