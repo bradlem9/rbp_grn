@@ -16,7 +16,8 @@ ENCODE knockdown, dPSI sign check); see "Pipeline" below. It also builds the eve
 tables. Features, training, prediction and regulons are not in it yet; until they are, run those steps as a Slurm job,
 not on a login node. Scientific defaults and
 their sign-off status are listed in `docs/decisions.md`; datasets and storage layout in
-`docs/datasets.md`.
+`docs/datasets.md`; the remaining work, through AlterNet integration and the thesis, in
+`docs/roadmap.md`.
 
 ## Install and sanity check
 
